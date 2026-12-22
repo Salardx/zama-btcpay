@@ -158,10 +158,11 @@ show the address for that reason).
 | [`contracts/`](contracts/) | ConfidentialCheckout (Solidity 0.8.27, Hardhat 3 with Zama's plugin), its tests and the BSC testnet deployment record |
 | [`helper/`](helper/) | the decryption helper: Node 24 and Zama's SDK, with a Dockerfile |
 | [`web/`](web/) | the demo store, the pay page and the merchant page (TypeScript, Vite) |
-| [`plugin/`](plugin/) | the BTCPay Server plugin (C#, .NET 10, BTCPay Server 2.4.7) and its tests |
+| [`plugin/`](plugin/) | the BTCPay Server plugin (C#, .NET 10, BTCPay Server 2.4.7), its tests, and a host that runs BTCPay Server with it for the demo |
+| [`video/`](video/) | the recorder of the demo video: the plugin at work in a browser, on BSC testnet |
 
 Each Node project (Node 24) runs `npm ci`, then `npm test`, `npm run typecheck`, `npm run lint` and `npm run knip`;
-the contracts need `npm run compile` first.
+the contracts need `npm run compile` first. The video recorder is plain JavaScript with its own tests (`npm test`).
 
 ### Contract
 
@@ -242,6 +243,12 @@ plugin's settings, in BTCPay Server's environment:
 
 Then, in the store, under *Wallets → cUSDC, confidential*: set the receiving address, offer cUSDC at checkout, and
 delegate decryption from the store's wallet through the link on that page.
+
+### Demo video
+
+[`video/`](video/) records the demo in a real browser: BTCPay Server 2.4.7 with the plugin, started in-process on a
+PostgreSQL database by `plugin/demo/DemoHost`, next to the decryption helper; the store's delegation; a customer's
+payment on BSC testnet; the invoice settling; the merchant view. Its README says how it runs and what it needs.
 
 ## License
 

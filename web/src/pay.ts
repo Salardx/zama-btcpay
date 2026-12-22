@@ -7,6 +7,7 @@ import { checkoutAbi, mintAbi } from './abi.ts';
 import { CHECKOUT, TOKEN, UNDERLYING } from './config.ts';
 import { clearValue } from './decrypted.ts';
 import { formatAmount, fundingStep, parseInvoice, type Invoice } from './invoice.ts';
+import { readUntil } from './retry.ts';
 import { createSdk } from './sdk.ts';
 import { addressLink, byId, byIdAs, chooseWallet, runStep, setText, short, show, showError, txLink } from './ui.ts';
 import { publicClient } from './wallet.ts';
@@ -84,8 +85,8 @@ async function start(invoice: Invoice): Promise<void> {
     );
   }
 
-  /** Reads the public balance and the operator approval from the chain, then redraws. */
-  async function read(): Promise<void> {
+  /** Reads the public balance and the operator approval from the chain, redraws, and returns the balance. */
+  async function read(): Promise<bigint> {
     const [usdc, operator] = await Promise.all([
       publicClient.readContract({
         address: UNDERLYING,
@@ -98,6 +99,7 @@ async function start(invoice: Invoice): Promise<void> {
     publicUsdc = usdc;
     isOperator = operator;
     render();
+    return usdc;
   }
 
   /** Runs one step at a time, and redraws from what the page knows afterwards, whatever happened. */
@@ -133,8 +135,9 @@ async function start(invoice: Invoice): Promise<void> {
       });
       const receipt = await publicClient.waitForTransactionReceipt({ hash });
       if (receipt.status !== 'success') throw new Error(`The mint transaction failed: ${hash}`);
-      publicUsdc = (publicUsdc ?? 0n) + step.units;
-      await read();
+      const minted = (publicUsdc ?? 0n) + step.units;
+      publicUsdc = minted;
+      await readUntil(read, (usdc) => usdc >= minted);
     });
   });
 
@@ -144,8 +147,9 @@ async function start(invoice: Invoice): Promise<void> {
       if (step?.kind !== 'shield') return;
       await token.shield(step.units);
       shielded += step.units;
-      if (publicUsdc !== undefined) publicUsdc -= step.units;
-      await read();
+      const left = (publicUsdc ?? step.units) - step.units;
+      publicUsdc = left;
+      await readUntil(read, (usdc) => usdc <= left);
     });
   });
 

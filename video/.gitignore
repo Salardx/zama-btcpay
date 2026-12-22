@@ -1,0 +1,5 @@
+node_modules/
+.cache/
+out/
+# DemoHost's admin login, written where it is started
+demo-host.json
