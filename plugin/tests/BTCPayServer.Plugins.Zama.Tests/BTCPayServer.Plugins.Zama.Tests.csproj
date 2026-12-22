@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- No static web assets of our own, and none collected from BTCPay Server. -->
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- xUnit1051 asks for TestContext cancellation tokens on every call; these tests are short and offline. -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>BTCPayServer.Plugins.Zama.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The host test runs BTCPay Server with this checkout's source folder as its content root. -->
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>BTCPayServerDir</_Parameter1>
+      <_Parameter2>$(BTCPayServerDir)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.6.0" />
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <ProjectReference Include="..\..\src\BTCPayServer.Plugins.Zama\BTCPayServer.Plugins.Zama.csproj" />
+    <!-- The plugin leaves BTCPay Server's assemblies to the host; the tests are their own host. -->
+    <ProjectReference Include="$(BTCPayServerDir)BTCPayServer\BTCPayServer.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- CVE-2026-118747 (GHSA-vmv3-wvjp-wqpj): BTCPay Server 2.4.7 brings System.Formats.Cbor 9.0.0 through Fido2 4.3.1;
+         the tests run the patched build. -->
+    <PackageReference Include="System.Formats.Cbor" Version="9.0.24" />
+    <!-- GHSA-r5w3-c3gf-w53h: BTCPay Server 2.4.7 brings YamlDotNet 18.1.0; the tests run the patched 18.1.2. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+    <!-- BTCPay Server 2.4.7 brings ASP.NET Core Identity and Newtonsoft MVC packages at 10.0.14 (GHSA-47j5-f64q-w7xc,
+         GHSA-fq9x-gv3c-8fxr, GHSA-ffhp-5cmr-mj35); BTCPay Server 2.5.0 brings the patched 10.0.16. -->
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-47j5-f64q-w7xc" />
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-fq9x-gv3c-8fxr" />
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-ffhp-5cmr-mj35" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,47 @@
+{
+  "name": "zama-btcpay-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The checkout contract for confidential BTCPay Server invoices on Zama FHEVM: the amount stays encrypted on chain.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "compile": "hardhat build",
+    "test": "hardhat test",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "knip": "knip",
+    "deploy:bsc-testnet": "hardhat ignition deploy --network bscTestnet ignition/modules/ConfidentialCheckout.ts"
+  },
+  "dependencies": {
+    "@fhevm/solidity": "0.14.9",
+    "@openzeppelin/confidential-contracts": "0.5.3",
+    "@openzeppelin/contracts": "5.6.1",
+    "encrypted-types": "0.0.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@fhevm/hardhat-plugin-v3": "0.14.2",
+    "@fhevm/sdk": "0.14.10",
+    "@nomicfoundation/hardhat-ignition": "3.1.11",
+    "@nomicfoundation/hardhat-toolbox-viem": "5.0.7",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "hardhat": "3.25.0",
+    "knip": "6.57.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0",
+    "viem": "2.55.19"
+  },
+  "overrides": {
+    "@openzeppelin/confidential-contracts": {
+      "@fhevm/solidity": "$@fhevm/solidity"
+    },
+    "ws@>=8.0.0 <8.23.0": "^8.23.0"
+  }
+}

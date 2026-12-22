@@ -1,0 +1,33 @@
+{
+  "name": "zama-btcpay-helper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Decrypts confidential payment amounts for a BTCPay Server with a key that can read them and can spend nothing.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "keygen": "node src/keygen.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "knip": "knip"
+  },
+  "dependencies": {
+    "@zama-fhe/sdk": "3.10.0",
+    "viem": "2.58.15"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "knip": "6.57.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0"
+  }
+}

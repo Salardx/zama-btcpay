@@ -1,0 +1,13 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["ignition/modules/*.ts", "test/**/*.test.ts"],
+  "project": ["*.ts", "ignition/**/*.ts", "test/**/*.ts"],
+  // Solidity packages, imported by our contracts or (as pinned peers) by the OpenZeppelin confidential contracts;
+  // knip does not read Solidity.
+  "ignoreDependencies": [
+    "@fhevm/solidity",
+    "@openzeppelin/confidential-contracts",
+    "@openzeppelin/contracts",
+    "encrypted-types",
+  ],
+}

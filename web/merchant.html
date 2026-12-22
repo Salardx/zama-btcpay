@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Merchant view · Confidential checkout</title>
+    <script type="module" src="./src/merchant.ts"></script>
+  </head>
+  <body>
+    <header class="top">
+      <span class="brand">Confidential checkout</span>
+      <span class="network">BNB Smart Chain testnet · Zama FHE</span>
+    </header>
+    <main>
+      <section class="card">
+        <h1>Merchant view</h1>
+        <p>
+          Anyone can list a merchant's payments: the chain shows who paid whom and for which invoice, never how much.
+          Only the merchant, or a key the merchant delegates to, can turn the amounts into numbers.
+        </p>
+        <form id="lookup" class="row">
+          <label class="grow">
+            Merchant address
+            <input id="merchant-input" name="merchant" autocomplete="off" spellcheck="false" />
+          </label>
+          <label>
+            Look back
+            <select id="days" name="days">
+              <option value="1">1 day</option>
+              <option value="3">3 days</option>
+              <option value="7">7 days</option>
+            </select>
+          </label>
+          <button id="list-button" type="submit" class="primary">List payments</button>
+        </form>
+        <p id="list-status" class="status" role="status"></p>
+        <div class="scroll">
+          <table id="payments" hidden>
+            <thead>
+              <tr>
+                <th>Block</th>
+                <th>Invoice</th>
+                <th>Payer</th>
+                <th>Amount</th>
+                <th>Transaction</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p id="total" class="total"></p>
+      </section>
+
+      <section class="card">
+        <h2>Decrypt as the merchant</h2>
+        <p class="hint">Connect the merchant's wallet. It signs a decryption permit; nothing goes on chain.</p>
+        <div id="wallets" class="wallets"></div>
+        <button id="decrypt" type="button" class="primary" disabled>Decrypt the amounts</button>
+        <p id="decrypt-status" class="status" role="status"></p>
+      </section>
+
+      <section class="card">
+        <h2>Let your BTCPay Server read your payments</h2>
+        <p>
+          The BTCPay plugin's helper has a key of its own that holds nothing. Delegating decryption to it lets your
+          server settle invoices by reading the amounts paid to you in cUSDC. It cannot move your tokens, and you can
+          let the delegation expire.
+        </p>
+        <div class="row">
+          <label class="grow">
+            Server key address (shown in the plugin's settings)
+            <input id="delegate-input" autocomplete="off" spellcheck="false" />
+          </label>
+          <label>
+            Valid for
+            <select id="delegate-days">
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+              <option value="365" selected>1 year</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <button id="check" type="button" class="secondary">Check</button>
+          <button id="delegate" type="button" class="primary" disabled>Delegate</button>
+        </div>
+        <p id="delegate-status" class="status" role="status"></p>
+      </section>
+    </main>
+    <footer>A testnet demo: Zama's mock USDC on BNB Smart Chain testnet, no real money.</footer>
+  </body>
+</html>

@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { ConfigError, readConfig } from '../src/config.ts';
+
+const KEY = `0x${'11'.repeat(32)}`;
+const TOKEN = 'x'.repeat(32);
+
+void describe('readConfig', () => {
+  void it('fills in the defaults', () => {
+    assert.deepEqual(readConfig({ HELPER_DELEGATE_KEY: KEY, HELPER_TOKEN: TOKEN }), {
+      delegateKey: KEY,
+      token: TOKEN,
+      host: '127.0.0.1',
+      port: 8790,
+      rpcUrl: undefined,
+    });
+  });
+
+  void it('treats empty variables as unset', () => {
+    const config = readConfig({ HELPER_DELEGATE_KEY: KEY, HELPER_TOKEN: TOKEN, HELPER_HOST: ' ', HELPER_PORT: '' });
+    assert.equal(config.host, '127.0.0.1');
+    assert.equal(config.port, 8790);
+  });
+
+  void it('takes the host, port and RPC URL', () => {
+    const config = readConfig({
+      HELPER_DELEGATE_KEY: KEY,
+      HELPER_TOKEN: TOKEN,
+      HELPER_HOST: '0.0.0.0',
+      HELPER_PORT: '9000',
+      HELPER_RPC_URL: 'https://bsc-testnet.example',
+    });
+    assert.equal(config.host, '0.0.0.0');
+    assert.equal(config.port, 9000);
+    assert.equal(config.rpcUrl, 'https://bsc-testnet.example');
+  });
+
+  void it('reports every problem at once, without echoing the key', () => {
+    const badKey = `0x${'zz'.repeat(32)}`;
+    assert.throws(
+      () =>
+        readConfig({
+          HELPER_DELEGATE_KEY: badKey,
+          HELPER_TOKEN: 'short',
+          HELPER_PORT: '70000',
+          HELPER_RPC_URL: 'ftp://x',
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof ConfigError);
+        assert.match(error.message, /HELPER_DELEGATE_KEY/);
+        assert.match(error.message, /HELPER_TOKEN/);
+        assert.match(error.message, /HELPER_PORT/);
+        assert.match(error.message, /HELPER_RPC_URL/);
+        assert.ok(!error.message.includes(badKey));
+        return true;
+      },
+    );
+  });
+});

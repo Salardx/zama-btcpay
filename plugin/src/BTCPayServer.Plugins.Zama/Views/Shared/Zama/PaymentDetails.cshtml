@@ -1,0 +1,34 @@
+@using System.Globalization
+@using BTCPayServer.Plugins.Zama
+@using BTCPayServer.Plugins.Zama.Payments
+@using BTCPayServer.Services
+@model BTCPayServer.Models.InvoicingModels.InvoiceDetailsModel
+@inject ZamaPaymentMethodHandler Handler
+@inject TransactionLinkProviders TransactionLinks
+@inject ZamaSettings Settings
+@{
+    var payments = Model.Payments.Where(p => p.PaymentMethodId == ZamaSettings.PaymentMethodId).ToArray();
+}
+@if (payments.Length > 0)
+{
+    <section>
+        <h5>cUSDC payments</h5>
+        <p class="text-muted small">The amounts are encrypted on chain; this server decrypted them with the store's delegation.</p>
+        <table class="table table-hover" data-testid="zama-payment-details">
+            <thead><tr><th>Payer</th><th>Transaction</th><th>Block</th><th>Amount</th><th>Status</th></tr></thead>
+            <tbody>
+            @foreach (var payment in payments)
+            {
+                var details = Handler.ParsePaymentDetails(payment.Details);
+                <tr>
+                    <td class="text-break"><a href="@Settings.AddressLink(details.Payer)" target="_blank" rel="noopener noreferrer">@details.Payer</a></td>
+                    <td class="text-break"><a href="@TransactionLinks.GetTransactionLink(payment.PaymentMethodId, payment.Id)" target="_blank" rel="noopener noreferrer">@details.TransactionHash</a></td>
+                    <td>@details.BlockNumber</td>
+                    <td>@payment.Value.ToString("0.######", CultureInfo.InvariantCulture) cUSDC</td>
+                    <td>@payment.Status</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </section>
+}

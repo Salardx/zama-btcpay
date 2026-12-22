@@ -1,0 +1,12 @@
+node_modules/
+.cache/
+# Build output at the project root; ignition/deployments/*/artifacts is the deployment record and stays.
+/artifacts/
+/cache/
+/coverage/
+/dist/
+/types/
+/fhevmTemp/
+.env
+.env.*
+*.log

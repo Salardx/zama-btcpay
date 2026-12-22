@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <!-- BTCPay Server's source: the git submodule of this repository, or another checkout of the same version given as
+         -p:BTCPayServerDir=path\ (or the BTCPayServerDir environment variable). -->
+    <BTCPayServerDir Condition="'$(BTCPayServerDir)' == ''">$(MSBuildThisFileDirectory)..\submodules\btcpayserver\</BTCPayServerDir>
+    <!-- The checkout and merchant pages, built by `npm run build` in ../web. -->
+    <ZamaWebDist Condition="'$(ZamaWebDist)' == ''">$(MSBuildThisFileDirectory)..\web\dist\</ZamaWebDist>
+  </PropertyGroup>
+</Project>

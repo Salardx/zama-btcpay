@@ -1,0 +1,248 @@
+# Confidential cUSDC payments for BTCPay Server
+
+A BTCPay Server plugin, a checkout contract and a small decryption helper that let a store take Zama's confidential
+USDC (cUSDC) on BNB Smart Chain. The customer's browser encrypts the amount before it pays. The chain shows that an
+invoice was paid, by whom and to whom, but not how much. The store's server reads the amount with a key that can
+decrypt and cannot spend, and settles the invoice on its own.
+
+Built for the BNB Privacy Hackathon, Zama track. It runs on BNB Smart Chain testnet, with test money.
+
+<!-- TODO before publishing: the live demo (GitHub Pages), the video and the X post. -->
+
+| | |
+| --- | --- |
+| Checkout contract | ConfidentialCheckout [`0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE`](https://testnet.bscscan.com/address/0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE), BNB Smart Chain testnet (chain 97) |
+| Token | Zama's confidential USDC on BSC testnet (cUSDCMock) [`0xbD875FBC6048461f703691793049Da082CeF9e78`](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78), 6 decimals |
+
+## Why a store needs this
+
+Stablecoins on a public chain make a poor till. Every payment tells the world what a customer paid, and a store's
+address adds up its revenue for anyone who looks: competitors, suppliers, anyone who learns which address is the
+store's. A customer's payments show what they buy and where.
+
+BTCPay Server is the open-source, self-hosted payment processor: no company in the middle, payments straight to the
+store's own wallet. This plugin keeps that and adds confidentiality. The amount travels and stays encrypted with
+Zama's fully homomorphic encryption (FHE). The payment still goes straight from the customer to the store's address,
+and the store's own server still settles the invoice, without anyone holding its funds or its keys.
+
+## What stays encrypted, and who can decrypt it
+
+| | On chain, for everyone | Who can read it |
+| --- | --- | --- |
+| The amount paid | an encrypted handle (`euint64`), in the checkout's `InvoicePaid` event and in the token's own transfer event | the customer, the store, and the key the store delegates to |
+| cUSDC balances | encrypted handles | each holder, and the keys it delegates to |
+| Customer, store, token, block and time | in the clear | everyone |
+| The invoice reference | 32 random bytes, in the clear | everyone, but only the store's BTCPay Server knows which invoice it names |
+
+- **The right to decrypt.** Zama's access control list (ACL) records who may decrypt each encrypted value. The token
+  grants the customer and the store access to the amount that moved. The checkout contract keeps nothing.
+- **The store's server.** The store delegates decryption of its cUSDC to the key of the decryption helper, a small
+  service next to its BTCPay Server (Zama's delegated user decryption: one transaction from the store's wallet, with
+  an end date). A delegation lets that key read. It gives no right to move the store's funds, and the key holds none
+  of its own.
+- **How the number reaches the server.** The helper signs a decryption request with that key. Zama's relayer and key
+  management service answer with the amount encrypted to a transport key that only the helper holds, in memory, and
+  the helper decrypts it there. It hands the number to the plugin over an API that needs a shared secret, and its log
+  carries no amount and no handle.
+- **What the store keeps.** The plugin records the clear amount as the invoice's payment in BTCPay Server's database,
+  as any payment method does: the store's books, on the store's server. Its log names invoices and transactions, not
+  amounts, except to note a payment that moved nothing.
+- **Shielding is public, so the pay page shields round sums.** Turning USDC into cUSDC shows the amount going in.
+  Shielding an invoice's exact amount just before paying would give the amount away, so the page only ever shields
+  100, 1,000, 10,000… cUSDC, and on testnet mints test USDC first when the public balance holds less. A round sum
+  shielded just before a payment still shows its order of magnitude; a customer who holds enough cUSDC already shows
+  nothing, and can reveal the balance on the page, or just pay.
+- **A short balance moves an encrypted zero.** A confidential token does not revert on a short balance, which would
+  tell everyone the balance was short; it moves an encrypted zero instead. So the plugin decrypts every payment before
+  it counts it, and an encrypted zero settles nothing.
+
+## How a payment works
+
+1. BTCPay Server makes the invoice: the amount due in cUSDC (priced as USDC), the store's address and a random
+   32-byte reference. The checkout's QR code and button open the plugin's pay page.
+2. The customer connects a wallet. Unless it did so in the last hour, the wallet first makes the checkout contract an
+   operator of the customer's cUSDC, for an hour (ERC-7984's version of an allowance).
+3. The browser encrypts the amount with Zama's SDK, and the customer sends
+   `pay(token, reference, store, encrypted amount, proof)`. The contract moves the customer's own cUSDC to the store
+   and emits `InvoicePaid(reference, store, customer, token, encrypted amount)`.
+4. The plugin reads `InvoicePaid` logs six blocks behind the newest block, finds the invoice by its reference, and
+   checks the store's address, the token and the invoice's deadline.
+5. The helper decrypts the amount under the store's delegation, and the plugin records it. BTCPay Server settles the
+   invoice, or waits for the rest of a part payment.
+
+```mermaid
+sequenceDiagram
+    participant B as BTCPay Server + plugin
+    participant C as Customer's browser
+    participant K as ConfidentialCheckout
+    participant T as cUSDC (ERC-7984)
+    participant H as Decryption helper
+    B->>C: pay page: store address, amount, reference
+    C->>C: encrypt the amount (Zama SDK)
+    C->>K: pay(cUSDC, reference, store, encrypted amount, proof)
+    K->>T: confidentialTransferFrom(customer, store, amount)
+    Note over K: emits InvoicePaid with the encrypted amount
+    B->>K: read InvoicePaid logs, six blocks deep
+    B->>H: decrypt the handle for the store
+    H-->>B: the amount
+    Note over B: records the payment, settles the invoice
+```
+
+## What the customer and the store see
+
+**The customer.** At BTCPay's checkout cUSDC is a payment method like the others. Its QR code and button open the pay
+page, in three steps: connect a wallet, have enough cUSDC (on testnet: free test USDC, shielded in round sums), pay.
+Once the payment is on chain, the page shows what everyone else sees there (the transaction, the reference, the
+addresses, and the amount as an encrypted handle) and offers no second payment. Once the customer's wallet signs a
+decryption permit, it also shows the amount that moved.
+
+**The store**, in BTCPay Server under *Wallets → cUSDC, confidential*:
+
+- one receiving address of the store's own wallet, and a switch to offer cUSDC at checkout;
+- decryption: the helper's key, whether the store's address has delegated to it and until when, and a link to the
+  merchant page to delegate or renew (one transaction from the store's wallet). cUSDC is offered at checkout only
+  while the delegation has at least an hour left; a payment that comes after it ends waits, for up to 30 days, until
+  the store renews it;
+- the chain: the newest block and how far the plugin has read, payments waiting for decryption, or the node's problem.
+
+**The merchant page** (on the demo site, and served by the plugin) lists the payments to any address from public logs,
+decrypts them once the store's wallet signs a permit (nothing goes on chain), and checks or sets the delegation.
+
+## Mainnet readiness
+
+What is in place:
+
+- **No funds within reach.** The contract holds no funds, no keys and no state, and it pulls only from the caller, who
+  must have made it an operator. The helper's key can read the amounts of the stores that delegate to it and cannot
+  spend; it is a secret of the server all the same. The plugin holds no key.
+- **Tests on every part**, run on every push in GitHub Actions, with type checks, lint, dead-code checks and builds:
+  - the contract, on Zama's mock: a payment both parties can decrypt and a stranger cannot; a short balance; a missing
+    operator; the zero address as the store; proofs made for another contract or another sender; events filtered by
+    store; decryption by a delegated key that cannot spend; and that the web pages' ABI matches the compiled contract;
+  - the helper: its configuration, its API (the secret, the limits, malformed requests) and how Zama's errors map to
+    what the plugin should do;
+  - the web pages: amounts, invoice links, what the pay page mints or shields before paying (always a round sum), and
+    reading decrypted values;
+  - the plugin: the EVM encodings against viem's, from the deployed ABI; the log decoder; the helper and node clients
+    against malformed, refused and silent answers; the settings; the rate rules through BTCPay's own engine; the pay
+    link; the pay page's security headers; the listener on a fake node and clock (restarts, rests and wakes, a node
+    that lags or prunes old blocks); and a host test that runs BTCPay Server itself with the plugin, on PostgreSQL,
+    against a fake node and a fake helper: invoices from creation to settlement, a part payment and then the rest,
+    payments that must not count, a late payment, a restart while a payment waits for decryption, and the store's and
+    the customer's pages.
+- **A listener that does not lose payments.** It reads in spans a public node accepts (halving them when refused),
+  picks up after a restart where it stopped, rests while no cUSDC invoice is open, and reads what it missed when one
+  opens. A payment whose amount cannot be decrypted yet waits in BTCPay Server's database and is tried again every 30
+  seconds for up to 30 days; so does one that BTCPay failed to store. A payment after the invoice's monitoring
+  deadline is not counted.
+- **Test money stays test money.** On a BTCPay Server that runs on Bitcoin's mainnet, the plugin takes no cUSDC.
+
+What mainnet needs:
+
+- Zama's protocol and a confidential stablecoin on BNB Smart Chain mainnet. The plugin then takes their addresses
+  (chain, token, ACL) as a second network, and the checkout contract is deployed there. Today the chain, the token and
+  the ACL are fixed to BSC testnet; the node, the checkout contract, the confirmations and the helper are set in BTCPay
+  Server's configuration.
+- A security review of the contract and of the settlement path before real money.
+- The helper on a private network or behind TLS, next to BTCPay Server.
+
+Limits today: one token on one chain; refunds go from the store's own wallet, outside the plugin; a top-up invoice
+(one with no amount) cannot be paid in cUSDC, since the page needs an amount to encrypt; and a plain cUSDC transfer
+to the store's address, made without the checkout, carries no reference, so no invoice sees it (the checkout does not
+show the address for that reason).
+
+## Repository
+
+| Folder | |
+| --- | --- |
+| [`contracts/`](contracts/) | ConfidentialCheckout (Solidity 0.8.27, Hardhat 3 with Zama's plugin), its tests and the BSC testnet deployment record |
+| [`helper/`](helper/) | the decryption helper: Node 24 and Zama's SDK, with a Dockerfile |
+| [`web/`](web/) | the demo store, the pay page and the merchant page (TypeScript, Vite) |
+| [`plugin/`](plugin/) | the BTCPay Server plugin (C#, .NET 10, BTCPay Server 2.4.7) and its tests |
+
+Each Node project (Node 24) runs `npm ci`, then `npm test`, `npm run typecheck`, `npm run lint` and `npm run knip`;
+the contracts need `npm run compile` first.
+
+### Contract
+
+```sh
+cd contracts
+npm ci
+npm run compile
+npm test
+```
+
+The tests run on Zama's mock, without a chain. To deploy to BSC testnet, put `BSC_TESTNET_RPC_URL` and
+`BSC_TESTNET_PRIVATE_KEY` (a funded testnet key) in the environment and run `npm run deploy:bsc-testnet`. Hardhat
+Ignition records the address in `ignition/deployments/chain-97/`, where the web build reads it.
+
+### Decryption helper
+
+```sh
+cd helper
+npm ci
+npm run keygen    # prints HELPER_DELEGATE_KEY=0x… and the address stores delegate to
+HELPER_DELEGATE_KEY=0x… HELPER_TOKEN=<a secret of 32 characters or more> npm start
+```
+
+| Variable | |
+| --- | --- |
+| `HELPER_DELEGATE_KEY` | the key stores delegate decryption to; it holds nothing |
+| `HELPER_TOKEN` | the shared secret the plugin sends as a bearer token, 32 characters or more |
+| `HELPER_HOST`, `HELPER_PORT` | where it listens: 127.0.0.1 and 8790 by default (0.0.0.0 in the container) |
+| `HELPER_RPC_URL` | a BSC testnet node; by default the Zama SDK's |
+
+The `Dockerfile` builds the same service as a container, to run next to BTCPay Server (in its docker-compose network,
+for instance). Its API: `GET /health`; `GET /v1/info`, the key's address and the chain; `POST /v1/decrypt` with
+`{ delegator, contract, handles }`, up to 50 handles. Everything but `/health` needs the secret.
+
+### Web pages
+
+```sh
+cd web
+npm ci
+npm run build
+```
+
+`dist/` then holds the demo store (`index.html`), the pay page and the merchant page, with relative links, for any
+static host. The build takes the checkout's address from the contract's deployment record.
+
+### BTCPay Server plugin
+
+It needs the .NET 10 SDK, BTCPay Server 2.4.7's source (the `submodules/btcpayserver` submodule, or any checkout of
+it, named with `-p:BTCPayServerDir=<path>/`) and the web build, which the plugin embeds.
+
+```sh
+git submodule update --init
+(cd web && npm ci && npm run build)
+cd plugin
+dotnet test tests/BTCPayServer.Plugins.Zama.Tests -m:1 -p:StaticWebAssetsEnabled=false
+```
+
+The host test runs when `ZAMA_TEST_POSTGRES` holds a PostgreSQL connection string, as in CI, and is skipped otherwise.
+
+To install it, build the package:
+
+```sh
+dotnet publish src/BTCPayServer.Plugins.Zama -c Release -m:1 -p:StaticWebAssetsEnabled=false -o artifacts/publish
+dotnet run --project ../submodules/btcpayserver/BTCPayServer.PluginPacker -c Release -- artifacts/publish BTCPayServer.Plugins.Zama artifacts/packed
+```
+
+Upload the `.btcpay` file from `artifacts/packed/BTCPayServer.Plugins.Zama/<version>/` (`0.1.0.0` today) under
+*Plugins → Installed Plugins → Upload Plugin*, then restart. The server must not run on Bitcoin's mainnet. The
+plugin's settings, in BTCPay Server's environment:
+
+| Variable | Default |
+| --- | --- |
+| `BTCPAY_ZAMA_HELPER_URL` | `http://127.0.0.1:8790/` |
+| `BTCPAY_ZAMA_HELPER_TOKEN` | none: set it to the helper's `HELPER_TOKEN` |
+| `BTCPAY_ZAMA_JSONRPC_URI` | `https://bsc-testnet-rpc.publicnode.com` |
+| `BTCPAY_ZAMA_CHECKOUT_CONTRACT` | the deployed checkout above |
+| `BTCPAY_ZAMA_CONFIRMATIONS` | 6 (1 to 100) |
+
+Then, in the store, under *Wallets → cUSDC, confidential*: set the receiving address, offer cUSDC at checkout, and
+delegate decryption from the store's wallet through the link on that page.
+
+## License
+
+MIT

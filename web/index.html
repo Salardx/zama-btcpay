@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Demo store · Confidential checkout</title>
+    <script type="module" src="./src/index.ts"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./index.html">Confidential checkout</a>
+      <span class="network">BNB Smart Chain testnet · Zama FHE</span>
+    </header>
+    <main>
+      <section class="card">
+        <h1>A store that takes private payments</h1>
+        <p>
+          Pick something and pay in cUSDC, Zama's confidential USDC. Your browser encrypts the amount before it leaves
+          it: the chain records that you paid this store for this invoice, never how much. Only you and the store can
+          read the amount, and the store's BTCPay Server reads it to settle the invoice.
+        </p>
+        <label>
+          Paid to
+          <input id="store-merchant" autocomplete="off" spellcheck="false" />
+        </label>
+        <p class="hint">
+          Put your own address here to play the store as well: the
+          <a id="merchant-link" href="./merchant.html">merchant view</a> then decrypts what you received.
+        </p>
+        <p id="store-status" class="status" role="status"></p>
+      </section>
+
+      <section class="items" id="items" aria-label="Products"></section>
+
+      <section class="card">
+        <h2>How it works</h2>
+        <ol>
+          <li>
+            The store, or BTCPay Server, makes an invoice: the amount, the store's address and a random reference.
+          </li>
+          <li>
+            The checkout page encrypts the amount in your browser and pays through the checkout contract: one
+            transaction moves your cUSDC to the store and records the invoice reference.
+          </li>
+          <li>
+            Everyone can see that the invoice was paid; only you and the store can decrypt the amount. The store's
+            server reads it through a key the store delegates to, which can read but never move funds.
+          </li>
+        </ol>
+        <dl class="facts">
+          <dt>Checkout contract</dt>
+          <dd id="contract">not deployed yet</dd>
+          <dt>Token</dt>
+          <dd id="token"></dd>
+        </dl>
+      </section>
+    </main>
+    <footer>A testnet demo: Zama's mock USDC on BNB Smart Chain testnet, no real money.</footer>
+  </body>
+</html>

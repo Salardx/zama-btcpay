@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- No static web assets of our own, and none collected from BTCPay Server. -->
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <LangVersion>14.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>BTCPayServer.Plugins.Zama</RootNamespace>
+    <Product>Confidential cUSDC Payments (Zama)</Product>
+    <Description>Take Zama's confidential USDC on BNB Smart Chain: the customer's browser encrypts the amount, the chain shows who paid which invoice but never how much, and your server reads the amount with a key that can decrypt and never spend. Testnet preview.</Description>
+    <Version>0.1.0</Version>
+    <Authors>Salardx</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
+    <PreserveCompilationContext>false</PreserveCompilationContext>
+    <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\cusdc.svg" LogicalName="BTCPayServer.Plugins.Zama.cusdc.svg" />
+    <!-- The pay and merchant pages from ../web, served by UIZamaPayController. The demo store's own page stays out. -->
+    <EmbeddedResource Include="$(ZamaWebDist)pay.html;$(ZamaWebDist)merchant.html" LogicalName="ZamaWeb/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(ZamaWebDist)assets\**\*" LogicalName="ZamaWeb/assets/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- Referencing BTCPay Server must not copy any of its artifacts into the published plugin. -->
+    <ProjectReference Include="$(BTCPayServerDir)BTCPayServer\BTCPayServer.csproj">
+      <Private>false</Private>
+      <ExcludeAssets>runtime;native;build;buildTransitive;contentFiles</ExcludeAssets>
+    </ProjectReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BTCPayServer.Plugins.Zama.Tests" />
+  </ItemGroup>
+
+  <Target Name="RequireWebPages" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(ZamaWebDist)pay.html')"
+           Text="The checkout pages are not built: run `npm ci` and `npm run build` in the web folder first ($(ZamaWebDist) has no pay.html)." />
+  </Target>
+
+  <!-- BTCPay Server's own assemblies are the host's; they stay out of the package. -->
+  <Target Name="StripBTCPayServerAssemblies" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="$([System.String]::Copy('%(Filename)').StartsWith('BTCPayServer.')) And !$([System.String]::Copy('%(Filename)').StartsWith('BTCPayServer.Plugins.'))" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <!-- CVE-2026-118747 (GHSA-vmv3-wvjp-wqpj): BTCPay Server 2.4.7 brings System.Formats.Cbor 9.0.0 through Fido2 4.3.1.
+         Pinned to the patched build; the host supplies the assembly at runtime, so none of it goes into the package. -->
+    <PackageReference Include="System.Formats.Cbor" Version="9.0.24" ExcludeAssets="runtime" PrivateAssets="all" />
+    <!-- GHSA-r5w3-c3gf-w53h: BTCPay Server 2.4.7 brings YamlDotNet 18.1.0, whose YAML loader a crafted document can drive
+         into a stack overflow. Pinned to the patched 18.1.2 the same way: the host supplies the assembly at runtime. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" ExcludeAssets="runtime" PrivateAssets="all" />
+    <!-- BTCPay Server 2.4.7 brings ASP.NET Core Identity and Newtonsoft MVC packages at 10.0.14 (GHSA-47j5-f64q-w7xc,
+         GHSA-fq9x-gv3c-8fxr, GHSA-ffhp-5cmr-mj35), which only the host loads; BTCPay Server 2.5.0 brings the patched
+         10.0.16. Not pinned: the patched builds raise Entity Framework Core past what a 2.4.7 host runs. -->
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-47j5-f64q-w7xc" />
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-fq9x-gv3c-8fxr" />
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-ffhp-5cmr-mj35" />
+  </ItemGroup>
+
+</Project>

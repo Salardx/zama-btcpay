@@ -1,0 +1,11 @@
+node_modules
+.cache
+artifacts
+cache
+coverage
+dist
+types
+fhevmTemp
+ignition/deployments
+package-lock.json
+*.sol

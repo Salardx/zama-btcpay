@@ -1,0 +1,24 @@
+@using BTCPayServer
+@using BTCPayServer.Abstractions.Contracts
+@using BTCPayServer.Data
+@using BTCPayServer.Plugins.Zama
+@using BTCPayServer.Plugins.Zama.Payments
+@using BTCPayServer.Services.Invoices
+@inject IScopeProvider ScopeProvider
+@inject PaymentMethodHandlerDictionary Handlers
+@{
+    var store = Context.GetStoreData();
+    var config = store?.GetPaymentMethodConfig<ZamaPaymentMethodConfig>(ZamaSettings.PaymentMethodId, Handlers);
+    var enabled = config is not null && store?.GetStoreBlob().IsExcluded(ZamaSettings.PaymentMethodId) is false;
+    var active = string.Equals(Context.Request.RouteValues["controller"]?.ToString(), "UIZamaStore", StringComparison.OrdinalIgnoreCase);
+}
+@if (store is not null)
+{
+    <li class="nav-item">
+        <a id="Nav-Zama" class="nav-link @(active ? "active" : "")"
+           asp-controller="UIZamaStore" asp-action="GetStoreSettings" asp-route-storeId="@ScopeProvider.GetCurrentStoreId()">
+            <span class="me-2 btcpay-status btcpay-status--@(enabled ? "enabled" : "pending")"></span>
+            <span>@ZamaSettings.DisplayName</span>
+        </a>
+    </li>
+}

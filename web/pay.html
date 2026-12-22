@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Pay privately · Confidential checkout</title>
+    <script type="module" src="./src/pay.ts"></script>
+  </head>
+  <body>
+    <header class="top">
+      <span class="brand">Confidential checkout</span>
+      <span class="network">BNB Smart Chain testnet · Zama FHE</span>
+    </header>
+    <main>
+      <section id="bad-link" class="card" hidden>
+        <h1>This payment link does not work</h1>
+        <p id="bad-link-reason"></p>
+      </section>
+
+      <section id="invoice" class="card" hidden>
+        <p id="invoice-label" class="label"></p>
+        <p class="amount"><span id="invoice-amount"></span> <span class="unit">cUSDC</span></p>
+        <dl class="facts">
+          <dt>To</dt>
+          <dd id="invoice-merchant"></dd>
+          <dt>Invoice</dt>
+          <dd id="invoice-ref" class="mono"></dd>
+        </dl>
+        <p class="note">
+          The amount is encrypted in this browser before it leaves it. On chain everyone sees that you paid this
+          merchant, not how much: only you and the merchant can read the amount.
+        </p>
+      </section>
+
+      <section id="connect" class="card" hidden>
+        <h2>1. Connect a wallet</h2>
+        <div id="wallets" class="wallets"></div>
+        <p id="connect-status" class="status" role="status"></p>
+      </section>
+
+      <section id="funds" class="card" hidden>
+        <h2>2. Have enough cUSDC</h2>
+        <dl class="facts">
+          <dt>Account</dt>
+          <dd id="account" class="mono"></dd>
+          <dt>USDC, public</dt>
+          <dd id="usdc-balance">…</dd>
+          <dt>cUSDC, confidential</dt>
+          <dd>
+            <span id="cusdc-balance">hidden</span>
+            <button id="reveal" type="button" class="small">Reveal</button>
+          </dd>
+        </dl>
+        <p class="hint">Reveal asks your wallet to sign a decryption permit. Nothing goes on chain.</p>
+        <div class="row">
+          <button id="mint" type="button" class="secondary" hidden>Get test USDC</button>
+          <button id="shield" type="button" class="secondary" hidden>Shield USDC into cUSDC</button>
+        </div>
+        <p class="hint">
+          Shielding is public: everyone sees how much USDC goes in. So this page shields a round sum (100, 1,000,
+          10,000…), not the amount you are about to pay. If you already hold enough cUSDC, reveal your balance, or just
+          pay.
+        </p>
+        <p id="funds-status" class="status" role="status"></p>
+      </section>
+
+      <section id="pay" class="card" hidden>
+        <h2>3. Pay</h2>
+        <p id="operator-note" class="hint"></p>
+        <button id="pay-button" type="button" class="primary">Pay cUSDC</button>
+        <p id="pay-status" class="status" role="status"></p>
+      </section>
+
+      <section id="done" class="card" hidden>
+        <h2 id="done-title"></h2>
+        <p id="done-text"></p>
+        <h3>What everyone else sees on chain</h3>
+        <dl id="chain-view" class="facts mono"></dl>
+        <p class="hint">The amount is an encrypted handle. The token's own transfer event carries a handle too.</p>
+        <p><a id="return-link" class="button" hidden>Back to the store</a></p>
+      </section>
+    </main>
+    <footer>A testnet demo: Zama's mock USDC on BNB Smart Chain testnet, no real money.</footer>
+  </body>
+</html>

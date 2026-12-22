@@ -1,0 +1,30 @@
+import { getAddress, type Address } from 'viem';
+
+// Filled in at build time from contracts/ignition/deployments/chain-97 (see vite.config.ts).
+declare const __CHECKOUT_ADDRESS__: string | null;
+declare const __CHECKOUT_BLOCK__: string | null;
+
+/** BNB Smart Chain testnet. */
+export const CHAIN_ID = 97;
+/** For reads and logs. BNB Chain's own public nodes refuse eth_getLogs; this one answers up to 10,000 blocks. */
+export const RPC_URL = 'https://bsc-testnet-rpc.publicnode.com';
+export const EXPLORER = 'https://testnet.bscscan.com';
+
+/** Zama's confidential USDC on BSC testnet (cUSDCMock): 6 decimals, wraps USDCMock one to one. */
+export const TOKEN: Address = '0xbD875FBC6048461f703691793049Da082CeF9e78';
+/** Zama's mock USDC on BSC testnet: anyone may mint up to 1,000,000 per call. */
+export const UNDERLYING: Address = '0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC';
+
+/** The ConfidentialCheckout contract on BSC testnet, once deployed. */
+export const CHECKOUT: Address | undefined =
+  __CHECKOUT_ADDRESS__ === null ? undefined : getAddress(__CHECKOUT_ADDRESS__);
+/** The block it was deployed in: the merchant page reads payments from there. */
+export const CHECKOUT_BLOCK: bigint | undefined = __CHECKOUT_BLOCK__ === null ? undefined : BigInt(__CHECKOUT_BLOCK__);
+
+/** The demo store's receiving address. */
+export const DEMO_MERCHANT: Address = '0x8EB07ABf793505F38Adba6302E021AACd4815dBd';
+
+/** Blocks per eth_getLogs request (0.45 s blocks: about 40 minutes). */
+export const LOG_CHUNK = 5_000n;
+/** About a day of blocks: the merchant page reads back this many per day chosen. */
+export const BLOCKS_PER_DAY = 192_000n;
