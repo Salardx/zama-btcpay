@@ -84,4 +84,7 @@ public static class EvmFormat
     /// <summary>Tokens as their smallest units, cut (never rounded up) to the token's decimals.</summary>
     public static BigInteger ToUnits(decimal tokens, int decimals) =>
         new(decimal.Truncate(tokens * (decimal)BigInteger.Pow(10, decimals)));
+
+    /// <summary>Tokens as text with at least two decimals, as the pay and merchant pages write them: 12.5 is "12.50".</summary>
+    public static string Display(decimal tokens) => tokens.ToString("0.00####", CultureInfo.InvariantCulture);
 }

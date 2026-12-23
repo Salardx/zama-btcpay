@@ -2,7 +2,9 @@
   <PropertyGroup>
     <!-- BTCPay Server's source: the git submodule of this repository, or another checkout of the same version given as
          -p:BTCPayServerDir=path\ (or the BTCPayServerDir environment variable). -->
-    <BTCPayServerDir Condition="'$(BTCPayServerDir)' == ''">$(MSBuildThisFileDirectory)..\submodules\btcpayserver\</BTCPayServerDir>
+    <!-- Normalized: the path also goes into the host test's and the demo host's assembly metadata, where Linux would
+         take a backslash as part of a folder's name. -->
+    <BTCPayServerDir Condition="'$(BTCPayServerDir)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..', 'submodules', 'btcpayserver'))</BTCPayServerDir>
     <!-- The checkout and merchant pages, built by `npm run build` in ../web. -->
     <ZamaWebDist Condition="'$(ZamaWebDist)' == ''">$(MSBuildThisFileDirectory)..\web\dist\</ZamaWebDist>
   </PropertyGroup>

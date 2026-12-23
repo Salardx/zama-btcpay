@@ -1,0 +1,133 @@
+name: Demo video
+
+# Records the demo video (video/): BTCPay Server 2.4.7 with the cUSDC plugin and the decryption helper start inside the
+# runner, on a PostgreSQL service container; a browser with a test wallet goes through the store's delegation, a
+# customer's payment and the merchant view on BNB Smart Chain testnet, with Zama's relayer. Unlike the build workflow,
+# this one uses a real testnet and holds keys: the customer's (the EVM_DEMO_PAYER_KEY secret, a BNB Smart Chain testnet
+# key holding at least 0.002 tBNB, testnet money only) and two made for the run and dropped with it: the store's, inside the
+# recorder, which receives the test payment and a little tBNB for its delegation, and the helper's, which holds nothing.
+#
+# On demand only, since every run spends a little tBNB. The video, its chapters, the screenshots and the logs are kept
+# as the artifact zama-btcpay-video; the unedited recording as zama-btcpay-video-raw.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo_url:
+        description: Code link for the closing card (https://…)
+        required: false
+        default: ""
+      demo_url:
+        description: Live demo link for the closing card (https://…)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# One recording at a time: the runs share the customer's account and its nonces.
+concurrency:
+  group: zama-btcpay-video
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: demo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DOTNET_NOLOGO: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DEMO_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres
+    steps:
+      # BTCPay Server 2.4.7 comes as the submodule submodules/btcpayserver.
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the pages the plugin embeds
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Build BTCPay Server with the plugin
+        run: dotnet build plugin/demo/DemoHost -m:1 -p:StaticWebAssetsEnabled=false
+      - name: Install the helper, the recorder, Chromium and ffmpeg
+        run: |
+          (cd helper && npm ci)
+          (cd video && npm ci && npx playwright install --with-deps chromium)
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+      - name: Check the recorder (syntax, format, tests)
+        working-directory: video
+        run: |
+          for file in *.mjs; do node --check "$file"; done
+          node ../web/node_modules/prettier/bin/prettier.cjs --check .
+          node --test
+      - name: Start the decryption helper
+        working-directory: helper
+        run: |
+          # A key and a token for this run only. The key holds nothing; the store delegates to it in the video.
+          key=$(node src/keygen.ts | sed -n 's/^HELPER_DELEGATE_KEY=//p')
+          token=$(openssl rand -hex 24)
+          echo "::add-mask::$key"
+          echo "::add-mask::$token"
+          echo "ZAMA_HELPER_TOKEN=$token" >> "$GITHUB_ENV"
+          mkdir -p ../video/out
+          HELPER_DELEGATE_KEY="$key" HELPER_TOKEN="$token" nohup node src/main.ts > ../video/out/helper.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8790/health > /dev/null 2>&1; then cat ../video/out/helper.log; exit 0; fi
+            sleep 1
+          done
+          echo "The helper did not start."; cat ../video/out/helper.log; exit 1
+      - name: Start BTCPay Server
+        working-directory: video
+        env:
+          ZAMA_HELPER_URL: http://127.0.0.1:8790
+        run: |
+          nohup dotnet run --project ../plugin/demo/DemoHost --no-build > out/btcpay.log 2>&1 &
+          for i in $(seq 1 60); do
+            if [ -f demo-host.json ]; then echo "Up after $i tries."; exit 0; fi
+            sleep 5
+          done
+          echo "BTCPay Server did not start."; tail -80 out/btcpay.log; exit 1
+      - name: Record
+        working-directory: video
+        env:
+          PAYER_KEY: ${{ secrets.EVM_DEMO_PAYER_KEY }}
+          CARD_REPO_URL: ${{ inputs.repo_url }}
+          CARD_DEMO_URL: ${{ inputs.demo_url }}
+        run: node record.mjs
+      - name: Edit and encode the video
+        if: ${{ !cancelled() && hashFiles('video/out/raw.webm') != '' }}
+        working-directory: video
+        run: node assemble.mjs
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: zama-btcpay-video
+          path: |
+            video/out/
+            !video/out/raw.webm
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: zama-btcpay-video-raw
+          path: video/out/raw.webm
+          retention-days: 7
+          if-no-files-found: ignore

@@ -1,0 +1,167 @@
+name: Build and test
+
+# The ConfidentialCheckout contract on Zama's mock, the decryption helper, the web pages, the video recorder's checks,
+# and the BTCPay Server plugin. The plugin's host test runs BTCPay Server inside the runner against a PostgreSQL service
+# container, a fake BNB Smart Chain node and a fake helper. The pack job builds the plugin's .btcpay package and keeps
+# it as an artifact. Nothing here touches a real chain or holds a key; the demo video, which does, has its own workflow
+# (video.yml).
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [contracts, helper, web]
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install
+        run: npm ci
+      - name: Compile the contract and its types
+        if: matrix.project == 'contracts'
+        run: npm run compile
+      - name: Types
+        run: npm run typecheck
+      - name: Lint and format
+        run: npm run lint
+      - name: Dead code
+        run: npm run knip
+      - name: Tests
+        run: npm test
+      - name: Build
+        if: matrix.project == 'web'
+        run: npm run build
+      - name: Container image
+        if: matrix.project == 'helper'
+        run: docker build --tag zama-btcpay-helper .
+
+  # The video recorder's own checks; recording itself is video.yml's, on demand.
+  recorder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: video
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install
+        run: |
+          npm ci
+          (cd ../web && npm ci)
+      - name: Syntax, format and tests
+        run: |
+          for file in *.mjs; do node --check "$file"; done
+          node ../web/node_modules/prettier/bin/prettier.cjs --check .
+          node --test
+
+  plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: plugin
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: zama_tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      ZAMA_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Database=zama_tests;Username=postgres
+    steps:
+      # BTCPay Server 2.4.7 comes as the submodule submodules/btcpayserver.
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the pages the plugin embeds
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Build
+        id: build
+        run: |
+          dotnet build tests/BTCPayServer.Plugins.Zama.Tests -m:1 -p:StaticWebAssetsEnabled=false
+          dotnet build demo/DemoHost -m:1 -p:StaticWebAssetsEnabled=false
+      - name: Test (unit and host)
+        run: dotnet test tests/BTCPayServer.Plugins.Zama.Tests -m:1 -p:StaticWebAssetsEnabled=false --no-build --logger trx
+      # After the tests, and also when they fail, so that a style slip never hides their result.
+      - name: Format and dead code
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          for project in src/BTCPayServer.Plugins.Zama tests/BTCPayServer.Plugins.Zama.Tests demo/DemoHost; do
+            dotnet format "$project" --verify-no-changes --no-restore
+            dotnet format style "$project" --verify-no-changes --no-restore --severity info --diagnostics IDE0005 IDE0051 IDE0052 IDE0059 IDE0060
+          done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: plugin-test-results
+          path: plugin/tests/BTCPayServer.Plugins.Zama.Tests/TestResults/*.trx
+
+  # The package a BTCPay Server admin uploads, built as the README says.
+  pack:
+    needs: plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the pages the plugin embeds
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Pack
+        run: |
+          dotnet publish src/BTCPayServer.Plugins.Zama -c Release -m:1 -p:StaticWebAssetsEnabled=false -o artifacts/publish
+          dotnet run --project ../submodules/btcpayserver/BTCPayServer.PluginPacker -c Release -- artifacts/publish BTCPayServer.Plugins.Zama artifacts/packed
+          find artifacts/packed -type f
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BTCPayServer.Plugins.Zama
+          path: plugin/artifacts/packed/BTCPayServer.Plugins.Zama/
+          if-no-files-found: error

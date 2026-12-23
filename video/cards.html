@@ -31,6 +31,15 @@
           radial-gradient(760px 520px at -8% 112%, rgba(240, 185, 11, 0.16), transparent 60%), var(--deep);
       }
 
+      /*
+        The cards waiting off screen sit 16px lower. The body clips them without becoming a scroll container, so going
+        to a card's #hash cannot scroll the page 16px and bare a strip of background at the bottom.
+      */
+      body {
+        position: relative;
+        overflow: clip;
+      }
+
       .card {
         position: absolute;
         inset: 0;

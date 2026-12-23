@@ -245,8 +245,8 @@ public class HostTests
 
                 var invoicePage = await Page(browser, $"/invoices/{invoice.Id}");
                 Assert.Contains("zama-payment-details", invoicePage);
-                Assert.Contains("<td>7.5 cUSDC</td>", invoicePage);
-                Assert.Contains("<td>5 cUSDC</td>", invoicePage);
+                Assert.Contains("<td>7.50 cUSDC</td>", invoicePage);
+                Assert.Contains("<td>5.00 cUSDC</td>", invoicePage);
                 Assert.Contains(testnet.TransactionLink(firstTransaction), invoicePage);
             }
 

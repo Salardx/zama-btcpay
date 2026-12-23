@@ -70,6 +70,11 @@ public class EvmTests
         Assert.Equal(12.5m, EvmFormat.ToTokens(12_500_000, 6));
         Assert.Equal(new BigInteger(12_500_000), EvmFormat.ToUnits(12.5m, 6));
         Assert.Equal(new BigInteger(1), EvmFormat.ToUnits(0.0000019m, 6));
+
+        Assert.Equal("12.50", EvmFormat.Display(12.5m));
+        Assert.Equal("5.00", EvmFormat.Display(5m));
+        Assert.Equal("0.000001", EvmFormat.Display(EvmFormat.ToTokens(1, 6)));
+        Assert.Equal("1234.123456", EvmFormat.Display(1234.123456m));
     }
 
     const string Ref = "0x1111111111111111111111111111111111111111111111111111111111111111";

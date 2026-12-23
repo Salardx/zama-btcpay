@@ -1,5 +1,7 @@
 # Confidential cUSDC payments for BTCPay Server
 
+[![Build and test](https://github.com/Salardx/zama-btcpay/actions/workflows/build.yml/badge.svg)](https://github.com/Salardx/zama-btcpay/actions/workflows/build.yml)
+
 A BTCPay Server plugin, a checkout contract and a small decryption helper that let a store take Zama's confidential
 USDC (cUSDC) on BNB Smart Chain. The customer's browser encrypts the amount before it pays. The chain shows that an
 invoice was paid, by whom and to whom, but not how much. The store's server reads the amount with a key that can
@@ -7,10 +9,12 @@ decrypt and cannot spend, and settles the invoice on its own.
 
 Built for the BNB Privacy Hackathon, Zama track. It runs on BNB Smart Chain testnet, with test money.
 
-<!-- TODO before publishing: the live demo (GitHub Pages), the video and the X post. -->
+<!-- TODO before publishing: the video and the X post links below; the Sourcify link once the contract is verified. -->
 
 | | |
 | --- | --- |
+| Live demo | [salardx.github.io/zama-btcpay](https://salardx.github.io/zama-btcpay/): a demo store, the pay page and the merchant page, on BSC testnet ([how to try it](#try-the-live-demo)) |
+| Video | under three minutes, captions, no voice: the plugin at work in BTCPay Server, recorded in GitHub Actions by [`video.yml`](.github/workflows/video.yml) |
 | Checkout contract | ConfidentialCheckout [`0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE`](https://testnet.bscscan.com/address/0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE), BNB Smart Chain testnet (chain 97) |
 | Token | Zama's confidential USDC on BSC testnet (cUSDCMock) [`0xbD875FBC6048461f703691793049Da082CeF9e78`](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78), 6 decimals |
 
@@ -108,6 +112,28 @@ decryption permit, it also shows the amount that moved.
 **The merchant page** (on the demo site, and served by the plugin) lists the payments to any address from public logs,
 decrypts them once the store's wallet signs a permit (nothing goes on chain), and checks or sets the delegation.
 
+## Try the live demo
+
+The demo pages run in the browser and talk to BNB Smart Chain testnet and Zama's relayer; no server of ours stands
+behind them.
+
+1. Use a browser wallet that pages can find (MetaMask, Rabby or any EIP-6963 wallet) on BNB Smart Chain testnet,
+   with a little tBNB for gas: BNB Chain's Telegram faucet,
+   [`@bnbchain_official_bot`](https://t.me/bnbchain_official_bot), or its
+   [web faucet](https://www.bnbchain.org/en/testnet-faucet), which asks for a little BNB on mainnet.
+2. Open the [demo store](https://salardx.github.io/zama-btcpay/). To play the store as well, put your own address
+   under *Paid to*.
+3. Buy something. The pay page connects the wallet. Your cUSDC balance stays hidden until you reveal it, so the page
+   offers to shield a round sum (100 cUSDC for a 12.50 purchase), with a button for free test USDC first when the
+   wallet holds too little; a wallet that already holds enough cUSDC can reveal it, or just pay. The payment goes
+   with the amount encrypted in your browser. The page then shows what the chain shows, and the amount once your
+   wallet signs a decryption permit.
+4. Open the merchant view, linked from the store, and list the store's payments: the amounts are encrypted for
+   anyone. With your own address as the store, connect the same wallet and decrypt them.
+
+The other half, the store's own server reading the amount and settling the invoice, needs a BTCPay Server with the
+plugin: the video shows it, and [the plugin's section](#btcpay-server-plugin) says how to run it.
+
 ## Mainnet readiness
 
 What is in place:
@@ -160,6 +186,8 @@ show the address for that reason).
 | [`web/`](web/) | the demo store, the pay page and the merchant page (TypeScript, Vite) |
 | [`plugin/`](plugin/) | the BTCPay Server plugin (C#, .NET 10, BTCPay Server 2.4.7), its tests, and a host that runs BTCPay Server with it for the demo |
 | [`video/`](video/) | the recorder of the demo video: the plugin at work in a browser, on BSC testnet |
+| `submodules/btcpayserver` | BTCPay Server 2.4.7, the source the plugin builds against (a git submodule) |
+| [`.github/workflows/`](.github/workflows/) | `build.yml`: every test, check and build below on each push, and the plugin's package; `pages.yml`: the live demo; `video.yml`: the demo video, on demand |
 
 Each Node project (Node 24) runs `npm ci`, then `npm test`, `npm run typecheck`, `npm run lint` and `npm run knip`;
 the contracts need `npm run compile` first. The video recorder is plain JavaScript with its own tests (`npm test`).
@@ -230,7 +258,8 @@ dotnet run --project ../submodules/btcpayserver/BTCPayServer.PluginPacker -c Rel
 ```
 
 Upload the `.btcpay` file from `artifacts/packed/BTCPayServer.Plugins.Zama/<version>/` (`0.1.0.0` today) under
-*Plugins → Installed Plugins → Upload Plugin*, then restart. The server must not run on Bitcoin's mainnet. The
+*Plugins → Installed Plugins → Upload Plugin*, then restart. Each green run of the *Build and test* workflow also
+keeps the package, as its `BTCPayServer.Plugins.Zama` artifact. The server must not run on Bitcoin's mainnet. The
 plugin's settings, in BTCPay Server's environment:
 
 | Variable | Default |

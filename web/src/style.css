@@ -50,12 +50,19 @@ body {
   color: var(--muted);
 }
 
+/* One column as wide as main: a wide table scrolls inside its card instead of widening the card past the page. */
 main {
   max-width: 46rem;
   margin: 0 auto;
   padding: 1.25rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
+}
+
+/* Room for the merchant view's table, encrypted or decrypted, without scrolling on a laptop screen. */
+main.wide {
+  max-width: 56rem;
 }
 
 .card {
