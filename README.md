@@ -185,9 +185,9 @@ show the address for that reason).
 | [`helper/`](helper/) | the decryption helper: Node 24 and Zama's SDK, with a Dockerfile |
 | [`web/`](web/) | the demo store, the pay page and the merchant page (TypeScript, Vite) |
 | [`plugin/`](plugin/) | the BTCPay Server plugin (C#, .NET 10, BTCPay Server 2.4.7), its tests, and a host that runs BTCPay Server with it for the demo |
-| [`video/`](video/) | the recorder of the demo video: the plugin at work in a browser, on BSC testnet |
+| [`video/`](video/) | the recorder of the demo video: the plugin at work in a browser, on BSC testnet; `video/page/` is the video's page on the demo site |
 | `submodules/btcpayserver` | BTCPay Server 2.4.7, the source the plugin builds against (a git submodule) |
-| [`.github/workflows/`](.github/workflows/) | `build.yml`: every test, check and build below on each push, and the plugin's package; `pages.yml`: the live demo; `video.yml`: the demo video, on demand |
+| [`.github/workflows/`](.github/workflows/) | `build.yml`: every test, check and build below on each push, and the plugin's package; `pages.yml`: the live demo, with the video's page; `video.yml`: the demo video, on demand |
 
 Each Node project (Node 24) runs `npm ci`, then `npm test`, `npm run typecheck`, `npm run lint` and `npm run knip`;
 the contracts need `npm run compile` first. The video recorder is plain JavaScript with its own tests (`npm test`).
@@ -277,7 +277,9 @@ delegate decryption from the store's wallet through the link on that page.
 
 [`video/`](video/) records the demo in a real browser: BTCPay Server 2.4.7 with the plugin, started in-process on a
 PostgreSQL database by `plugin/demo/DemoHost`, next to the decryption helper; the store's delegation; a customer's
-payment on BSC testnet; the invoice settling; the merchant view. Its README says how it runs and what it needs.
+payment on BSC testnet; the invoice settling; the merchant view. Its README says how it runs and what it needs. When a
+recording on main succeeds, `pages.yml` republishes the demo site with that run's video on the page in `video/page/`;
+the run's logs and screenshots stay in its artifact.
 
 ## License
 

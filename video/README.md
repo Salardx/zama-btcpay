@@ -38,6 +38,10 @@ helper (with a key and a token made for the run) and BTCPay Server inside the ru
 the video, its chapters, the screenshots and the logs as an artifact. It needs one secret: the customer's testnet
 key.
 
+On the demo site, `page/index.html` shows the video of the latest successful recording on main: when one succeeds,
+`pages.yml` copies the page there with the video, its poster and its chapters; the logs and screenshots stay in the
+artifact.
+
 To run it elsewhere, start each part as the workflow does:
 
 ```sh
