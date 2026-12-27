@@ -9,13 +9,11 @@ decrypt and cannot spend, and settles the invoice on its own.
 
 Built for the BNB Privacy Hackathon, Zama track. It runs on BNB Smart Chain testnet, with test money.
 
-<!-- TODO before publishing: the video and the X post links below; the Sourcify link once the contract is verified. -->
-
 | | |
 | --- | --- |
 | Live demo | [salardx.github.io/zama-btcpay](https://salardx.github.io/zama-btcpay/): a demo store, the pay page and the merchant page, on BSC testnet ([how to try it](#try-the-live-demo)) |
-| Video | under three minutes, captions, no voice: the plugin at work in BTCPay Server, recorded in GitHub Actions by [`video.yml`](.github/workflows/video.yml) |
-| Checkout contract | ConfidentialCheckout [`0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE`](https://testnet.bscscan.com/address/0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE), BNB Smart Chain testnet (chain 97) |
+| Video | [the demo video](https://salardx.github.io/zama-btcpay/video/): under three minutes, captions, no voice: the plugin at work in BTCPay Server, recorded in GitHub Actions by [`video.yml`](.github/workflows/video.yml) |
+| Checkout contract | ConfidentialCheckout [`0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE`](https://testnet.bscscan.com/address/0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE), BNB Smart Chain testnet (chain 97), [verified on Sourcify](https://repo.sourcify.dev/97/0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE) |
 | Token | Zama's confidential USDC on BSC testnet (cUSDCMock) [`0xbD875FBC6048461f703691793049Da082CeF9e78`](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78), 6 decimals |
 
 ## Why a store needs this
