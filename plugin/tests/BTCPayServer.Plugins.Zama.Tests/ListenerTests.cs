@@ -70,6 +70,8 @@ public class ListenerTests
         public List<string> Methods { get; } = [];
         /// <summary>Logs by block number, as eth_getLogs returns them.</summary>
         public Dictionary<long, string> Logs { get; } = [];
+        /// <summary>Blocks that may hold a payment, by their headers, and whose receipts the node no longer has.</summary>
+        public HashSet<long> Pruned { get; } = [];
 
         public FakeHttp Http => new((_, body) =>
         {
@@ -98,6 +100,8 @@ public class ListenerTests
                     Asked.Add((from, to));
                     if (to - from + 1 > WidestSpan)
                         return FakeHttp.Json(HttpStatusCode.OK, $$$"""{"jsonrpc":"2.0","id":{{{id}}},"error":{"code":-32005,"message":"block range too wide"}}""");
+                    if (Pruned.Any(block => block >= from && block <= to))
+                        return FakeHttp.Json(HttpStatusCode.OK, $$$"""{"jsonrpc":"2.0","id":{{{id}}},"error":{"code":4444,"message":"pruned history unavailable"}}""");
                     return FakeHttp.Json(HttpStatusCode.OK, Answer("[" + string.Join(",", Logs.Where(l => l.Key >= from && l.Key <= to).Select(l => l.Value)) + "]"));
                 default:
                     return FakeHttp.Json(HttpStatusCode.OK, Answer("null"));
@@ -365,17 +369,128 @@ public class ListenerTests
         Assert.Equal(0, (await NewRig(stored: moved).Listener.LoadAsync(CancellationToken.None)).NextBlock);
     }
 
+    /// <summary>The log of a payment in <paramref name="block"/>.</summary>
+    static string PaidLog(long block) => $$"""
+        {"address":"{{Checkout}}","blockNumber":"{{EvmFormat.Quantity(block)}}","logIndex":"0x3","removed":false,
+         "transactionHash":"0x648eb8a6839b9b995746a661c28674a78f0dc963f5c7ae4ae25153da51b2a45f",
+         "topics":["{{InvoicePaid.Topic}}","0x{{new string('1', 64)}}","0x0000000000000000000000008eb07abf793505f38adba6302e021aacd4815dbd",
+                   "0x0000000000000000000000002222222222222222222222222222222222222222"],
+         "data":"0x000000000000000000000000bd875fbc6048461f703691793049da082cef9e78{{new string('a', 64)}}"}
+        """;
+
+    /// <summary>Turns until the listener waits for new blocks.</summary>
+    static async Task CatchUp(Rig rig, ZamaListenerState state)
+    {
+        for (var turn = 0; turn < 60; turn++)
+        {
+            if (await rig.Listener.TurnAsync(state, CancellationToken.None) != TimeSpan.Zero)
+                return;
+        }
+        Assert.Fail("The listener never caught up.");
+    }
+
+    [Fact]
+    public async Task Passes_over_the_blocks_whose_receipts_the_node_dropped_and_reads_every_other()
+    {
+        var node = new Node { Newest = 12_006, Pruned = { 3_000, 7_777 } };
+        foreach (var block in new long[] { 2_999, 3_000, 3_001, 9_000 })
+            node.Logs[block] = PaidLog(block);
+        var rig = NewRig(node);
+        rig.Watch.Extend(T0 + TimeSpan.FromMinutes(15), T0 + TimeSpan.FromDays(1));
+        var state = await rig.Listener.LoadAsync(CancellationToken.None);
+        state.NextBlock = 1;
+        await CatchUp(rig, state);
+        Assert.Equal(new long[] { 2_999, 3_001, 9_000 }, rig.Payments.Found.Select(paid => paid.BlockNumber));
+        Assert.Equal(new long[] { 3_000, 7_777 }, state.Dropped);
+        Assert.Equal(new long[] { 3_000, 7_777 }, rig.Status.Current?.Dropped);
+        Assert.Equal(12_001, state.NextBlock);
+        Assert.True(node.Asked.Count < 60, $"{node.Asked.Count} requests");
+        // A restart finds them again.
+        Assert.Equal(state.Dropped, (await NewRig(node, rig.Settings).Listener.LoadAsync(CancellationToken.None)).Dropped);
+
+        // Within the hour they are not asked for again; after it another node of the pool has one of them.
+        var asked = node.Asked.Count;
+        rig.Clock.Now += TimeSpan.FromMinutes(30);
+        await rig.Listener.TurnAsync(state, CancellationToken.None);
+        Assert.Equal(asked, node.Asked.Count);
+        node.Pruned.Remove(3_000);
+        rig.Clock.Now += TimeSpan.FromMinutes(30);
+        await rig.Listener.TurnAsync(state, CancellationToken.None);
+        Assert.Equal(new[] { (3_000L, 3_000L), (7_777L, 7_777L) }, node.Asked.Skip(asked));
+        Assert.Equal(3_000, rig.Payments.Found[^1].BlockNumber);
+        Assert.Equal(new long[] { 7_777 }, state.Dropped);
+    }
+
+    [Fact]
+    public async Task Reads_wide_spans_again_once_another_node_of_the_pool_had_the_receipts()
+    {
+        var node = new Node { Newest = 100_006, Pruned = { 4 } };
+        var rig = NewRig(node);
+        rig.Watch.Extend(T0 + TimeSpan.FromMinutes(15), T0 + TimeSpan.FromDays(1));
+        var state = await rig.Listener.LoadAsync(CancellationToken.None);
+        state.NextBlock = 1;
+        while (state.NextBlock == 1)
+            await rig.Listener.TurnAsync(state, CancellationToken.None);
+        Assert.Equal((1L, 2L), node.Asked[^1]);
+
+        node.Pruned.Clear();
+        var asked = node.Asked.Count;
+        await CatchUp(rig, state);
+        Assert.Equal(new[] { (3L, 4L), (5L, 5_004L), (5_005L, 10_004L) }, node.Asked.Skip(asked).Take(3));
+        Assert.Equal(100_001, state.NextBlock);
+        Assert.Empty(state.Dropped);
+    }
+
+    [Fact]
+    public async Task Asks_for_the_dropped_blocks_after_a_restart_and_every_hour_even_at_rest()
+    {
+        var (rig, state) = await Rested();
+        state.Dropped.AddRange([9_100, 9_200]);
+        await rig.Settings.UpdateSetting(state, ZamaListener.StateKey);
+        rig.Node.Pruned.UnionWith([9_100, 9_200]);
+        rig.Node.Logs[9_100] = PaidLog(9_100);
+
+        // The server starts again: one look for them, still in vain, and the listener rests on.
+        var restarted = NewRig(rig.Node, rig.Settings);
+        restarted.Clock.Now = rig.Clock.Now + TimeSpan.FromMinutes(5);
+        rig.Node.Newest = 10_767;
+        rig.Node.TimeOf = Chain(10_767, restarted.Clock.Now);
+        var again = await restarted.Listener.LoadAsync(CancellationToken.None);
+        var asked = rig.Node.Asked.Count;
+        await CatchUp(restarted, again);
+        Assert.Equal(new[] { (9_100L, 9_100L), (9_200L, 9_200L), (10_095L, 10_761L) }, rig.Node.Asked.Skip(asked));
+        Assert.Equal(ZamaListener.Rest, await restarted.Listener.TurnAsync(again, CancellationToken.None));
+        Assert.Equal(new long[] { 9_100, 9_200 }, restarted.Status.Current?.Dropped);
+
+        // It rests for the hour without a call; then a node of the pool has the block with the payment.
+        var calls = rig.Node.Methods.Count;
+        restarted.Clock.Now += TimeSpan.FromMinutes(59);
+        Assert.Equal(ZamaListener.Rest, await restarted.Listener.TurnAsync(again, CancellationToken.None));
+        Assert.Equal(calls, rig.Node.Methods.Count);
+        rig.Node.Pruned.Remove(9_100);
+        restarted.Clock.Now += TimeSpan.FromMinutes(1);
+        rig.Node.Newest = 18_767;
+        rig.Node.TimeOf = Chain(18_767, restarted.Clock.Now);
+        await CatchUp(restarted, again);
+        Assert.Equal(9_100, Assert.Single(restarted.Payments.Found).BlockNumber);
+        Assert.Equal(new long[] { 9_200 }, again.Dropped);
+        Assert.Equal(ZamaListener.Rest, await restarted.Listener.TurnAsync(again, CancellationToken.None));
+
+        // After a month it is given up.
+        restarted.Clock.Now += TimeSpan.FromDays(31);
+        rig.Node.Newest = 9_200 + ZamaListener.KeepDropped + 6;
+        rig.Node.TimeOf = Chain(rig.Node.Newest, restarted.Clock.Now);
+        await CatchUp(restarted, again);
+        Assert.Empty(again.Dropped);
+        Assert.Equal(ZamaListener.Rest, await restarted.Listener.TurnAsync(again, CancellationToken.None));
+        Assert.Empty(restarted.Status.Current?.Dropped!);
+    }
+
     [Fact]
     public async Task Hands_what_it_finds_to_the_recorder_and_saves_at_once()
     {
         var node = new Node();
-        node.Logs[9_990] = $$"""
-            {"address":"{{Checkout}}","blockNumber":"{{EvmFormat.Quantity(9_990)}}","logIndex":"0x3","removed":false,
-             "transactionHash":"0x648eb8a6839b9b995746a661c28674a78f0dc963f5c7ae4ae25153da51b2a45f",
-             "topics":["{{InvoicePaid.Topic}}","0x{{new string('1', 64)}}","0x0000000000000000000000008eb07abf793505f38adba6302e021aacd4815dbd",
-                       "0x0000000000000000000000002222222222222222222222222222222222222222"],
-             "data":"0x000000000000000000000000bd875fbc6048461f703691793049da082cef9e78{{new string('a', 64)}}"}
-            """;
+        node.Logs[9_990] = PaidLog(9_990);
         var rig = NewRig(node);
         rig.Watch.Extend(T0 + TimeSpan.FromMinutes(15), T0 + TimeSpan.FromDays(1));
         var state = await rig.Listener.LoadAsync(CancellationToken.None);

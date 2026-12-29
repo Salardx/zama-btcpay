@@ -25,9 +25,9 @@ on:
 permissions:
   contents: read
 
-# One recording at a time: the runs share the customer's account and its nonces.
+# One run at a time: the recordings and the routing report (routing.yml) share the customer's account and its nonces.
 concurrency:
-  group: zama-btcpay-video
+  group: demo-payer
   cancel-in-progress: false
 
 jobs:

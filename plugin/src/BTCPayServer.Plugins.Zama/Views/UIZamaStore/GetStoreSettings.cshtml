@@ -8,6 +8,7 @@
     var settings = Model.Settings;
     var delegation = Model.Delegation;
     var listener = Model.Listener;
+    var tunnel = Model.Tunnel;
 }
 <h3 class="mb-3">cUSDC payment settings</h3>
 <div class="row">
@@ -85,6 +86,35 @@
             }
         }
 
+        @if (settings.ThroughNym)
+        {
+            <h4 class="mt-5 mb-3">Route</h4>
+            <p>
+                What this server and the plugin's pages ask the chain's node and Zama's relayer goes through Nym's mixnet or not at all:
+                neither learns the address it comes from. A customer's wallet sends the signed payment over a connection of its own.
+            </p>
+            @if (tunnel is { Stands: true })
+            {
+                <div class="alert alert-success" role="alert" id="RouteStatus">
+                    The helper's tunnel stands@(tunnel.Since is { } since ? $" since {since:yyyy-MM-dd HH:mm} UTC" : "").
+                    @(tunnel.Exit is null ? "The node and the relayer see its exit." : $"The node and the relayer see its exit, {tunnel.Exit}.")
+                </div>
+            }
+            else if (tunnel is not null)
+            {
+                <div class="alert alert-secondary" role="alert" id="RouteStatus">
+                    The helper is setting up a tunnel, which takes about half a minute. Requests wait for it.
+                    @(tunnel.LastProblem is null ? "" : $"The last one ended: {tunnel.LastProblem}.")
+                </div>
+            }
+            @if (tunnel is { Refused.Count: > 0 })
+            {
+                <div class="alert alert-danger" role="alert" id="RouteRefused">
+                    The helper refused to reach @string.Join(", ", tunnel.Refused) around the mixnet. That is a fault in this plugin worth a report.
+                </div>
+            }
+        }
+
         <h4 class="mt-5 mb-3">Chain</h4>
         <div class="alert @(listener is { NodeOk: true } ? "alert-success" : "alert-secondary")" role="alert" id="ListenerStatus">
             @if (listener is null)
@@ -108,10 +138,18 @@
                 <div class="mt-2">@listener.WaitingForDecryption payment(s) found on chain wait for their amount to be decrypted@(listener.Problem is null ? "." : $": {listener.Problem}")</div>
             }
         </div>
+        @if (listener is { Dropped.Count: > 0 })
+        {
+            <div class="alert alert-warning" role="alert" id="DroppedBlocks">
+                This server was out of touch with the chain for a while, and the node no longer has the receipts of
+                @listener.Dropped.Count block(s) of that time which may hold a payment: @string.Join(", ", listener.Dropped.TakeLast(5))@(listener.Dropped.Count > 5 ? " and older" : "").
+                It is asked for them again every hour. A node that keeps its full history, set as @(settings.ThroughNym ? "the helper's HELPER_RPC_URL" : "BTCPAY_ZAMA_JSONRPC_URI"), settles it after a restart.
+            </div>
+        }
         <ul class="list-unstyled small text-muted">
             <li>Checkout contract: <a href="@settings.AddressLink(settings.Checkout)" target="_blank" rel="noopener noreferrer">@settings.Checkout</a></li>
             <li>Token (cUSDC): <a href="@settings.AddressLink(settings.Token)" target="_blank" rel="noopener noreferrer">@settings.Token</a></li>
-            <li>Node: @settings.RpcUri.Host · @settings.Confirmations confirmations</li>
+            <li>Node: @settings.NodeName · @settings.Confirmations confirmations</li>
         </ul>
     </div>
 </div>

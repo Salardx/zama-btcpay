@@ -5,14 +5,17 @@
 A BTCPay Server plugin, a checkout contract and a small decryption helper that let a store take Zama's confidential
 USDC (cUSDC) on BNB Smart Chain. The customer's browser encrypts the amount before it pays. The chain shows that an
 invoice was paid, by whom and to whom, but not how much. The store's server reads the amount with a key that can
-decrypt and cannot spend, and settles the invoice on its own.
+decrypt and cannot spend, and settles the invoice on its own. With a switch, the pay page and the store's server reach
+the chain and Zama through [Nym's mixnet](#the-route-through-nyms-mixnet), which hides their network addresses as well.
+The customer's wallet can join them, through a small node on its own machine.
 
-Built for the BNB Privacy Hackathon, Zama track. It runs on BNB Smart Chain testnet, with test money.
+Built for the BNB Privacy Hackathon, Zama and Nym tracks. It runs on BNB Smart Chain testnet, with test money.
 
 | | |
 | --- | --- |
 | Live demo | [salardx.github.io/zama-btcpay](https://salardx.github.io/zama-btcpay/): a demo store, the pay page and the merchant page, on BSC testnet ([how to try it](#try-the-live-demo)) |
 | Video | [the demo video](https://salardx.github.io/zama-btcpay/video/): under three minutes, captions, no voice: the plugin at work in BTCPay Server, recorded in GitHub Actions by [`video.yml`](.github/workflows/video.yml) |
+| Routing report | [ROUTING.md](ROUTING.md): every outbound flow, in Nym's mixnet or outside it and why, what stops a bypass, and what real payments measured on both routes |
 | Checkout contract | ConfidentialCheckout [`0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE`](https://testnet.bscscan.com/address/0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE), BNB Smart Chain testnet (chain 97), [verified on Sourcify](https://repo.sourcify.dev/97/0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE) |
 | Token | Zama's confidential USDC on BSC testnet (cUSDCMock) [`0xbD875FBC6048461f703691793049Da082CeF9e78`](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78), 6 decimals |
 
@@ -57,6 +60,26 @@ and the store's own server still settles the invoice, without anyone holding its
 - **A short balance moves an encrypted zero.** A confidential token does not revert on a short balance, which would
   tell everyone the balance was short; it moves an encrypted zero instead. So the plugin decrypts every payment before
   it counts it, and an encrypted zero settles nothing.
+
+## The route through Nym's mixnet
+
+Encrypted amounts leave one trace: network addresses. The chain's node and Zama's relayer see the customer's next to the
+wallet's, and the server's next to the store's. With the route switched on they see an exit of
+[Nym's mixnet](https://nym.com) instead:
+
+- **The pay page and the merchant page** have a second version. Its Content-Security-Policy lets the page reach its own
+  server and nobody else, and a hidden frame holds the tunnel.
+- **The store's server.** The helper asks the chain and the relayer through its tunnel, for BTCPay Server too, whose
+  plugin then talks to the helper alone. The helper's process refuses every connection around the tunnel.
+- **The customer's wallet** makes its own connections, which no page can route. The
+  [wallet node](ROUTING.md#the-wallet-node) is a local RPC address for it, and sends the signed payment through a tunnel
+  as well. Without it, the payment leaves by the wallet's own connection.
+
+Nothing falls back to a direct connection: without a tunnel a request waits, and then fails. It is slower, and
+[ROUTING.md](ROUTING.md) says by how much, next to every flow, the few that stay outside and why, and the checks.
+
+To switch it on, start the helper with `HELPER_ROUTE=nym` and BTCPay Server with `BTCPAY_ZAMA_ROUTE=nym`. On the demo
+store it is a box to tick.
 
 ## How a payment works
 
@@ -128,6 +151,9 @@ behind them.
    wallet signs a decryption permit.
 4. Open the merchant view, linked from the store, and list the store's payments: the amounts are encrypted for
    anyone. With your own address as the store, connect the same wallet and decrypt them.
+5. For the route through Nym, tick *Check out through Nym's mixnet* on the demo store. The pay page then takes about
+   half a minute to set up its tunnel, shows the exit's address, and lists what goes through the tunnel and what does
+   not.
 
 The other half, the store's own server reading the amount and settling the invoice, needs a BTCPay Server with the
 plugin: the video shows it, and [the plugin's section](#btcpay-server-plugin) says how to run it.
@@ -144,21 +170,24 @@ What is in place:
     operator; the zero address as the store; proofs made for another contract or another sender; events filtered by
     store; decryption by a delegated key that cannot spend; and that the web pages' ABI matches the compiled contract;
   - the helper: its configuration, its API (the secret, the limits, malformed requests) and how Zama's errors map to
-    what the plugin should do;
-  - the web pages: amounts, invoice links, what the pay page mints or shields before paying (always a round sum), and
-    reading decrypted values;
+    what the plugin should do; its route through Nym (tunnels that die, stay silent, are refused or grow old, and the
+    guard against connections around them); and the wallet node;
+  - the web pages: amounts, invoice links, what the pay page mints or shields before paying (always a round sum), the
+    wait for a payment to end (the wallet may speed it up or cancel it), reading decrypted values, and reading payment
+    logs from a second node where the first has dropped them;
   - the plugin: the EVM encodings against viem's, from the deployed ABI; the log decoder; the helper and node clients
     against malformed, refused and silent answers; the settings; the rate rules through BTCPay's own engine; the pay
     link; the pay page's security headers; the listener on a fake node and clock (restarts, rests and wakes, a node
-    that lags or prunes old blocks); and a host test that runs BTCPay Server itself with the plugin, on PostgreSQL,
-    against a fake node and a fake helper: invoices from creation to settlement, a part payment and then the rest,
-    payments that must not count, a late payment, a restart while a payment waits for decryption, and the store's and
-    the customer's pages.
+    that lags or prunes old blocks); the route through Nym; and a host test that runs BTCPay Server itself with the
+    plugin, on PostgreSQL, against a fake node and a fake helper, on each route: invoices from creation to settlement, a
+    part payment and then the rest, payments that must not count, a late payment, a restart while a payment waits for
+    decryption, and the store's and the customer's pages.
 - **A listener that does not lose payments.** It reads in spans a public node accepts (halving them when refused),
   picks up after a restart where it stopped, rests while no cUSDC invoice is open, and reads what it missed when one
   opens. A payment whose amount cannot be decrypted yet waits in BTCPay Server's database and is tried again every 30
-  seconds for up to 30 days; so does one that BTCPay failed to store. A payment after the invoice's monitoring
-  deadline is not counted.
+  seconds for up to 30 days; so does one that BTCPay failed to store. Public testnet nodes sometimes drop a block's
+  logs: the plugin then reads on, says so on the store's page, and asks for that block again every hour for a month. A
+  payment after the invoice's monitoring deadline is not counted.
 - **Test money stays test money.** On a BTCPay Server that runs on Bitcoin's mainnet, the plugin takes no cUSDC.
 
 What mainnet needs:
@@ -180,15 +209,17 @@ show the address for that reason).
 | Folder | |
 | --- | --- |
 | [`contracts/`](contracts/) | ConfidentialCheckout (Solidity 0.8.27, Hardhat 3 with Zama's plugin), its tests and the BSC testnet deployment record |
-| [`helper/`](helper/) | the decryption helper: Node 24 and Zama's SDK, with a Dockerfile |
-| [`web/`](web/) | the demo store, the pay page and the merchant page (TypeScript, Vite) |
+| [`helper/`](helper/) | the decryption helper: Node 24 and Zama's SDK, with a Dockerfile; the wallet node; and in `src/nym/` the tunnels through Nym's mixnet, for the pages too |
+| [`web/`](web/) | the demo store, and the pay page and the merchant page on each route (TypeScript, Vite) |
 | [`plugin/`](plugin/) | the BTCPay Server plugin (C#, .NET 10, BTCPay Server 2.4.7), its tests, and a host that runs BTCPay Server with it for the demo |
 | [`video/`](video/) | the recorder of the demo video: the plugin at work in a browser, on BSC testnet; `video/page/` is the video's page on the demo site |
+| [`routing/`](routing/) | what measures the two routes with real payments, and writes the numbers into [ROUTING.md](ROUTING.md) |
 | `submodules/btcpayserver` | BTCPay Server 2.4.7, the source the plugin builds against (a git submodule) |
-| [`.github/workflows/`](.github/workflows/) | `build.yml`: every test, check and build below on each push, and the plugin's package; `pages.yml`: the live demo, with the video's page; `video.yml`: the demo video, on demand |
+| [`.github/workflows/`](.github/workflows/) | `build.yml`: every test, check and build below on each push, and the plugin's package; `pages.yml`: the live demo, with the video's page; `video.yml`: the demo video, on demand; `routing.yml`: the routing report, on demand |
 
 Each Node project (Node 24) runs `npm ci`, then `npm test`, `npm run typecheck`, `npm run lint` and `npm run knip`;
-the contracts need `npm run compile` first. The video recorder is plain JavaScript with its own tests (`npm test`).
+the contracts need `npm run compile` first. The video recorder is plain JavaScript with its own tests (`npm test`), and
+so is `routing/` (`node --test`).
 
 ### Contract
 
@@ -217,11 +248,18 @@ HELPER_DELEGATE_KEY=0x… HELPER_TOKEN=<a secret of 32 characters or more> npm s
 | `HELPER_DELEGATE_KEY` | the key stores delegate decryption to; it holds nothing |
 | `HELPER_TOKEN` | the shared secret the plugin sends as a bearer token, 32 characters or more |
 | `HELPER_HOST`, `HELPER_PORT` | where it listens: 127.0.0.1 and 8790 by default (0.0.0.0 in the container) |
-| `HELPER_RPC_URL` | a BSC testnet node; by default the Zama SDK's |
+| `HELPER_ROUTE` | `direct` by default; `nym` sends everything through [Nym's mixnet](ROUTING.md) |
+| `HELPER_RPC_URL` | a BSC testnet node; by default the Zama SDK's, and through Nym `https://bsc-testnet-rpc.publicnode.com`, which also answers the plugin's log reads |
 
 The `Dockerfile` builds the same service as a container, to run next to BTCPay Server (in its docker-compose network,
-for instance). Its API: `GET /health`; `GET /v1/info`, the key's address and the chain; `POST /v1/decrypt` with
-`{ delegator, contract, handles }`, up to 50 handles. Everything but `/health` needs the secret.
+for instance). Its API: `GET /health`; `GET /v1/info`, the key's address, the chain and the state of the route;
+`POST /v1/decrypt` with `{ delegator, contract, handles }`, up to 50 handles; and, through Nym only, `POST /v1/rpc` with
+one of the plugin's reads of the chain. Everything but `/health` needs the secret. A request with the header
+`Helper-Route: nym` is refused by a helper on another route.
+
+`npm run wallet-node` starts the wallet node, which a customer runs next to their own wallet:
+[ROUTING.md](ROUTING.md#the-wallet-node) says how. It listens on `http://127.0.0.1:8597`; `WALLET_NODE_PORT` changes the
+port, and `WALLET_NODE_RPC_URL` the node at the other end (BNB Chain's own by default).
 
 ### Web pages
 
@@ -231,8 +269,11 @@ npm ci
 npm run build
 ```
 
-`dist/` then holds the demo store (`index.html`), the pay page and the merchant page, with relative links, for any
-static host. The build takes the checkout's address from the contract's deployment record.
+`dist/` then holds the demo store (`index.html`), the pay page and the merchant page, each on both routes, with relative
+links, for any static host. The build takes the checkout's address from the contract's deployment record. The pages on
+the route through Nym bring Zama's public key files along, since 4.5 MB take minutes through a mixnet; Zama's SDK
+compares them with Zama's contract before it uses them, and `npm run zama-key` fetches them anew when Zama changes its
+key.
 
 ### BTCPay Server plugin
 
@@ -264,7 +305,8 @@ plugin's settings, in BTCPay Server's environment:
 | --- | --- |
 | `BTCPAY_ZAMA_HELPER_URL` | `http://127.0.0.1:8790/` |
 | `BTCPAY_ZAMA_HELPER_TOKEN` | none: set it to the helper's `HELPER_TOKEN` |
-| `BTCPAY_ZAMA_JSONRPC_URI` | `https://bsc-testnet-rpc.publicnode.com` |
+| `BTCPAY_ZAMA_ROUTE` | `direct`; with `nym`, BTCPay Server asks the chain through the helper, which needs `HELPER_ROUTE=nym`, and its checkout opens the pay page's version for Nym |
+| `BTCPAY_ZAMA_JSONRPC_URI` | `https://bsc-testnet-rpc.publicnode.com`; leave it unset with `nym`, where `HELPER_RPC_URL` names the node |
 | `BTCPAY_ZAMA_CHECKOUT_CONTRACT` | the deployed checkout above |
 | `BTCPAY_ZAMA_CONFIRMATIONS` | 6 (1 to 100) |
 
@@ -281,4 +323,5 @@ the run's logs and screenshots stay in its artifact.
 
 ## License
 
-MIT
+MIT. The built pages carry other people's code, Zama's SDK and Nym's client among it; `licenses.md` next to them names
+each package and its licence.

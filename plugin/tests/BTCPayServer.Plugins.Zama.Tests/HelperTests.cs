@@ -33,6 +33,42 @@ public class HelperTests
         Assert.Equal("secret", request.Headers.Authorization?.Parameter);
     }
 
+    static HelperClient NymClient(string route) => new(
+        new HttpClient(new FakeHttp((_, _) => FakeHttp.Json(HttpStatusCode.OK, $$$"""{"delegate":"{{{Delegate}}}","chainId":97{{{route}}}}"""))),
+        Settings() with { ThroughNym = true });
+
+    [Fact]
+    public async Task Tells_how_the_helpers_tunnel_is()
+    {
+        var up = await NymClient("""
+            ,"route":{"name":"nym","state":"ready","since":"2026-12-22T11:58:00.000Z","exit":"203.0.113.7","tunnels":2,"lastProblem":"nothing comes back through it",
+            "refused":["bsc-testnet-rpc.publicnode.com"]}
+            """).GetInfoAsync(CancellationToken.None);
+        Assert.NotNull(up.Tunnel);
+        Assert.True(up.Tunnel.Stands);
+        Assert.Equal(Now - TimeSpan.FromMinutes(2), up.Tunnel.Since);
+        Assert.Equal("203.0.113.7", up.Tunnel.Exit);
+        Assert.Equal("nothing comes back through it", up.Tunnel.LastProblem);
+        Assert.Equal("bsc-testnet-rpc.publicnode.com", Assert.Single(up.Tunnel.Refused));
+
+        var starting = await NymClient(""","route":{"name":"nym","state":"starting","since":5,"exit":null,"refused":"none"}""").GetInfoAsync(CancellationToken.None);
+        Assert.False(starting.Tunnel?.Stands);
+        Assert.Null(starting.Tunnel?.Since);
+        Assert.Null(starting.Tunnel?.Exit);
+        Assert.Empty(starting.Tunnel!.Refused);
+    }
+
+    [Theory]
+    [InlineData(""","route":{"name":"direct"}""")]
+    [InlineData(""","route":"nym" """)]
+    [InlineData("")]
+    public async Task Counts_a_helper_on_another_route_as_no_helper(string route)
+    {
+        var failure = await Assert.ThrowsAsync<HelperException>(() => NymClient(route).GetInfoAsync(CancellationToken.None));
+        Assert.Equal(HelperFailureKind.Unavailable, failure.Kind);
+        Assert.Contains("HELPER_ROUTE=nym", failure.Message);
+    }
+
     [Fact]
     public async Task Decrypts_handles_for_the_delegator()
     {
@@ -207,6 +243,20 @@ public class HelperTests
         clock.Now += TimeSpan.FromMinutes(2);
         await checker.CheckAsync(Merchant, CancellationToken.None);
         Assert.Equal(4, node.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Keeps_the_helpers_key_for_five_minutes_unless_asked_for_the_tunnel_as_it_is_now()
+    {
+        var settings = Settings();
+        var http = Helper();
+        var checker = new DelegationChecker(settings, new HelperClient(new HttpClient(http), settings),
+            new EvmRpcClient(new HttpClient(FakeHttp.Node((_, _) => "null")), settings.RpcUri), new FakeClock(Now));
+        await checker.GetHelperAsync(CancellationToken.None);
+        await checker.GetHelperAsync(CancellationToken.None);
+        Assert.Single(http.Requests);
+        await checker.GetHelperAsync(CancellationToken.None, fresh: true);
+        Assert.Equal(2, http.Requests.Count);
     }
 
     [Fact]

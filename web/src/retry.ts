@@ -21,3 +21,29 @@ export async function readUntil<T>(
   }
   return value;
 }
+
+interface PatienceOptions {
+  /** Whether a failure is for good: then nothing is asked again. */
+  readonly isFinal?: (error: unknown) => boolean;
+  /** The pauses before the second try, the third, and so on; the try after the last one decides. */
+  readonly pausesMs?: Iterable<number>;
+}
+
+/**
+ * Asks, and asks again after a failure: a public node may count the requests of an address, or be out of reach for a
+ * moment.
+ */
+export async function patiently<T>(
+  ask: () => Promise<T>,
+  { isFinal = () => false, pausesMs = [1_000, 2_000, 4_000, 8_000] }: PatienceOptions = {},
+): Promise<T> {
+  for (const pause of pausesMs) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (isFinal(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+  return ask();
+}

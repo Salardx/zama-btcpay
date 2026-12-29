@@ -1,15 +1,30 @@
 import './style.css';
 
 import type { ZamaSDK } from '@zama-fhe/sdk';
-import { getAddress, isAddress, type Address, type Hex } from 'viem';
+import { BaseError, getAddress, isAddress, type Address, type Hex, type PublicClient } from 'viem';
 
 import { checkoutAbi } from './abi.ts';
-import { BLOCKS_PER_DAY, CHECKOUT, CHECKOUT_BLOCK, LOG_CHUNK, TOKEN } from './config.ts';
+import { BLOCKS_PER_DAY, CHECKOUT, CHECKOUT_BLOCK, LOG_CHUNK, OLD_LOG_CHUNK, TOKEN } from './config.ts';
 import { clearValue } from './decrypted.ts';
 import { formatAmount } from './invoice.ts';
+import { fromTwoNodes, readRanges } from './ranges.ts';
+import { patiently } from './retry.ts';
+import { showDirectRoute } from './route-card.ts';
+import { pageRoute } from './route.ts';
 import { createSdk } from './sdk.ts';
-import { addressLink, byId, byIdAs, chooseWallet, runStep, setText, short, show, txLink } from './ui.ts';
-import { publicClient, type Wallet } from './wallet.ts';
+import {
+  addressLink,
+  byId,
+  byIdAs,
+  chooseWallet,
+  pageParameters,
+  runStep,
+  setText,
+  short,
+  show,
+  txLink,
+} from './ui.ts';
+import { oldLogsClient, publicClient, type Wallet } from './wallet.ts';
 
 /** Zama's ACL on BSC testnet: who may decrypt what, including delegations. */
 const ACL: Address = '0x9Adac873Ae2f737AF011f0778305Cff0B220ac36';
@@ -26,8 +41,6 @@ const aclAbi = [
     outputs: [{ name: '', type: 'uint64' }],
   },
 ] as const;
-/** The smallest log request before a failure counts as real: some public nodes refuse wide block ranges. */
-const MIN_CHUNK = 500n;
 
 interface Payment {
   readonly block: bigint;
@@ -52,15 +65,17 @@ const decryptButton = byIdAs('decrypt', HTMLButtonElement);
 const checkButton = byIdAs('check', HTMLButtonElement);
 const delegateButton = byIdAs('delegate', HTMLButtonElement);
 
+if (pageRoute().name === 'direct') showDirectRoute();
+
 // BTCPay Server's store page links here with the store's address and the key of its decryption helper.
-const query = new URLSearchParams(location.search);
-const merchantFromQuery = query.get('merchant');
-if (merchantFromQuery !== null && isAddress(merchantFromQuery, { strict: false })) {
-  merchantInput.value = getAddress(merchantFromQuery);
+const parameters = pageParameters();
+const linkedMerchant = parameters.get('merchant');
+if (linkedMerchant !== null && isAddress(linkedMerchant, { strict: false })) {
+  merchantInput.value = getAddress(linkedMerchant);
 }
-const delegateFromQuery = query.get('delegate');
-if (delegateFromQuery !== null && isAddress(delegateFromQuery, { strict: false })) {
-  byIdAs('delegate-input', HTMLInputElement).value = getAddress(delegateFromQuery);
+const linkedDelegate = parameters.get('delegate');
+if (linkedDelegate !== null && isAddress(linkedDelegate, { strict: false })) {
+  byIdAs('delegate-input', HTMLInputElement).value = getAddress(linkedDelegate);
 }
 if (CHECKOUT === undefined) setText('list-status', 'The checkout contract is not deployed on this network yet.');
 
@@ -161,46 +176,58 @@ async function readPayments(checkout: Address, to: Address, days: bigint): Promi
   const head = await publicClient.getBlockNumber();
   const lookback = head > days * BLOCKS_PER_DAY ? head - days * BLOCKS_PER_DAY : 0n;
   const from = CHECKOUT_BLOCK !== undefined && CHECKOUT_BLOCK > lookback ? CHECKOUT_BLOCK : lookback;
-  const found: Payment[] = [];
-  let start = from;
-  let size = LOG_CHUNK;
-  while (start <= head) {
-    const end = start + size - 1n < head ? start + size - 1n : head;
-    const logs = await readRange(checkout, to, start, end).catch((error: unknown) => {
-      if (size <= MIN_CHUNK) throw error;
-      return undefined;
-    });
-    if (logs === undefined) {
-      size /= 2n;
-      continue;
-    }
-    for (const log of logs) {
-      found.push({
-        block: log.blockNumber,
-        tx: log.transactionHash,
-        ref: log.args.invoiceRef,
-        payer: log.args.payer,
-        token: getAddress(log.args.token),
-        amount: log.args.amount,
-      });
-    }
-    start = end + 1n;
-    setText('list-status', `Reading the chain… ${Number(((start - from) * 100n) / (head - from + 1n))}%`);
-  }
-  setText('list-status', `${found.length} payment${found.length === 1 ? '' : 's'} since block ${from}.`);
-  return found.reverse();
+  let unread = 0n;
+  const readNew = readLogs(publicClient, checkout, to);
+  const readOld = readLogs(oldLogsClient, checkout, to);
+  const read = fromTwoNodes({
+    read: (start, end) => patiently(() => readNew(start, end), { isFinal: isDropped }),
+    isDropped,
+    // Free nodes do not keep a testnet's logs for good. The page lists what they still have, and says what is missing.
+    readOld: (start, end) =>
+      patiently(() => readOld(start, end), { pausesMs: [500, 1_000, 2_000] }).catch(() => {
+        unread += end - start + 1n;
+        return [];
+      }),
+    oldWidth: OLD_LOG_CHUNK,
+  });
+  const logs = await readRanges(from, head, read, {
+    width: LOG_CHUNK,
+    onProgress(share) {
+      setText('list-status', `Reading the chain… ${Math.floor(share * 100)}%`);
+    },
+  });
+  setText(
+    'list-status',
+    `${logs.length} payment${logs.length === 1 ? '' : 's'} since block ${from}.` +
+      (unread > 0n ? ` Not looked into: ${unread} blocks whose logs the public nodes no longer have.` : ''),
+  );
+  return logs.reverse().map((log) => ({
+    block: log.blockNumber,
+    tx: log.transactionHash,
+    ref: log.args.invoiceRef,
+    payer: log.args.payer,
+    token: getAddress(log.args.token),
+    amount: log.args.amount,
+  }));
 }
 
-function readRange(checkout: Address, to: Address, fromBlock: bigint, toBlock: bigint) {
-  return publicClient.getContractEvents({
-    address: checkout,
-    abi: checkoutAbi,
-    eventName: 'InvoicePaid',
-    args: { merchant: to },
-    fromBlock,
-    toBlock,
-    strict: true,
-  });
+/** The merchant's payments in a range of blocks, from one node. */
+function readLogs(client: PublicClient, checkout: Address, to: Address) {
+  return (fromBlock: bigint, toBlock: bigint) =>
+    client.getContractEvents({
+      address: checkout,
+      abi: checkoutAbi,
+      eventName: 'InvoicePaid',
+      args: { merchant: to },
+      fromBlock,
+      toBlock,
+      strict: true,
+    });
+}
+
+/** Whether the node answered "pruned history unavailable": it has dropped the receipts of a block it would look into. */
+function isDropped(error: unknown): boolean {
+  return error instanceof BaseError && error.walk((cause) => (cause as { code?: unknown }).code === 4444) !== null;
 }
 
 function render(): void {

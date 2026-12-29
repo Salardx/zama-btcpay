@@ -10,7 +10,8 @@ import {
 } from 'viem';
 import { bscTestnet } from 'viem/chains';
 
-import { CHAIN_ID, EXPLORER, RPC_URL } from './config.ts';
+import { CHAIN_ID, EXPLORER, OLD_LOGS_RPC_URL, RPC_URL } from './config.ts';
+import { pageRoute } from './route.ts';
 
 declare global {
   interface Window {
@@ -32,7 +33,12 @@ export interface Wallet {
 }
 
 /** Reads and logs go through a public node, not the wallet. */
-export const publicClient = createPublicClient({ chain: bscTestnet, transport: http(RPC_URL) });
+export const publicClient = createPublicClient({ chain: bscTestnet, transport: http(RPC_URL, pageRoute().patience) });
+/** For the logs that the first node has dropped. Whoever asks decides how often. */
+export const oldLogsClient = createPublicClient({
+  chain: bscTestnet,
+  transport: http(OLD_LOGS_RPC_URL, { ...pageRoute().patience, retryCount: 0 }),
+});
 
 interface AnnounceDetail {
   readonly info: { readonly uuid: string; readonly name: string; readonly icon?: string };

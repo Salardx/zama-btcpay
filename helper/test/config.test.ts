@@ -13,7 +13,8 @@ void describe('readConfig', () => {
       token: TOKEN,
       host: '127.0.0.1',
       port: 8790,
-      rpcUrl: undefined,
+      rpcUrl: 'https://bsc-testnet.bnbchain.org',
+      route: 'direct',
     });
   });
 
@@ -34,6 +35,16 @@ void describe('readConfig', () => {
     assert.equal(config.host, '0.0.0.0');
     assert.equal(config.port, 9000);
     assert.equal(config.rpcUrl, 'https://bsc-testnet.example');
+  });
+
+  void it('takes the route through Nym, with a node that is reached over https', () => {
+    const env = { HELPER_DELEGATE_KEY: KEY, HELPER_TOKEN: TOKEN, HELPER_ROUTE: 'nym' };
+    assert.equal(readConfig(env).route, 'nym');
+    // The plugin reads its payment logs from this node, by way of the helper; the default of the direct route has none.
+    assert.equal(readConfig(env).rpcUrl, 'https://bsc-testnet-rpc.publicnode.com');
+    assert.equal(readConfig({ ...env, HELPER_RPC_URL: 'https://node.example' }).rpcUrl, 'https://node.example');
+    assert.throws(() => readConfig({ ...env, HELPER_RPC_URL: 'http://node.example' }), /https with HELPER_ROUTE=nym/);
+    assert.throws(() => readConfig({ ...env, HELPER_ROUTE: 'tor' }), /HELPER_ROUTE must be "direct" or "nym"/);
   });
 
   void it('reports every problem at once, without echoing the key', () => {

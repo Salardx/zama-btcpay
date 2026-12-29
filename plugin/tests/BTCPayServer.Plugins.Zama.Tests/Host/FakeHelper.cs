@@ -11,10 +11,14 @@ internal sealed record DecryptRequest(string Delegator, string Contract, string[
 /// <summary>
 /// The decryption helper as the plugin talks to it: its key and chain on /v1/info, and on /v1/decrypt the amounts the
 /// test set for each handle, behind the bearer secret. While busy it answers "retry later", as it does when Zama's
-/// relayer is.
+/// relayer is. With a node it is a helper on the route through Nym's mixnet: it names its tunnel and asks the node for
+/// the server, on requests that say which route they need.
 /// </summary>
-internal sealed class FakeHelper(string delegateAddress, long chainId, string secret) : LoopbackServer
+internal sealed class FakeHelper(string delegateAddress, long chainId, string secret, FakeBscNode? node = null) : LoopbackServer
 {
+    /// <summary>The mixnet's exit that the helper names.</summary>
+    public const string Exit = "203.0.113.7";
+
     readonly ConcurrentDictionary<string, ulong> amounts = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentQueue<DecryptRequest> requests = new();
     int refused;
@@ -45,10 +49,27 @@ internal sealed class FakeHelper(string delegateAddress, long chainId, string se
         }
         return (request.HttpMethod, request.Url!.AbsolutePath) switch
         {
-            ("GET", "/v1/info") => (200, new JsonObject { ["delegate"] = delegateAddress, ["chainId"] = chainId }.ToJsonString()),
+            _ when node is not null && request.Headers["Helper-Route"] != "nym" => (400, """{"error":"bad_request","message":"no Helper-Route"}"""),
+            ("GET", "/v1/info") => (200, Info()),
+            ("POST", "/v1/rpc") when node is not null => (200, node.Answer(body)),
             ("POST", "/v1/decrypt") => Decrypt(JsonNode.Parse(body)!.AsObject()),
             _ => (404, """{"error":"not_found","message":"no such route"}"""),
         };
+    }
+
+    string Info()
+    {
+        var info = new JsonObject { ["delegate"] = delegateAddress, ["chainId"] = chainId };
+        if (node is not null)
+            info["route"] = new JsonObject
+            {
+                ["name"] = "nym",
+                ["state"] = "ready",
+                ["since"] = "2026-12-29T06:00:00.000Z",
+                ["exit"] = Exit,
+                ["refused"] = new JsonArray(),
+            };
+        return info.ToJsonString();
     }
 
     (int Status, string Json) Decrypt(JsonObject request)

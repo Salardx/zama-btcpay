@@ -7,7 +7,7 @@ const MAX_UNITS = 2n ** 64n - 1n;
 /** The smallest round sum the pay page mints or shields: 100 tokens. */
 const SMALLEST_ROUND_SUM = 100n * 10n ** BigInt(DECIMALS);
 
-/** What the checkout page needs to take one payment. It comes in the page's URL, from BTCPay Server or the demo store. */
+/** What the checkout page needs to take one payment. It comes in the page's link, from BTCPay Server or the demo store. */
 export interface Invoice {
   /** The address that receives the payment. */
   readonly merchant: Address;
@@ -73,7 +73,17 @@ export function newRef(): Hex {
   return `0x${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** Reads an invoice from the checkout page's query string. `defaultCheckout` applies when the link names none. */
+/**
+ * What a link to a page carries: in its query, from BTCPay Server, or behind a "#", from the demo store. A browser keeps
+ * that part to itself, so whoever hosts the demo is not told what is being bought.
+ */
+export function linkParameters({ search, hash }: Pick<Location, 'search' | 'hash'>): URLSearchParams {
+  const query = new URLSearchParams(search);
+  // Social networks add a query of their own to the links that people post.
+  return query.has('merchant') ? query : new URLSearchParams(hash.slice(1));
+}
+
+/** Reads an invoice from what its link carries. `defaultCheckout` applies when the link names none. */
 export function parseInvoice(params: URLSearchParams, defaultCheckout: Address | undefined): Parsed<Invoice> {
   const merchant = params.get('merchant') ?? '';
   if (!isAddress(merchant, { strict: false })) return { ok: false, error: 'The link names no valid merchant address.' };
@@ -109,7 +119,7 @@ export function parseInvoice(params: URLSearchParams, defaultCheckout: Address |
   };
 }
 
-/** The checkout page's URL for an invoice, relative to `page` (for example "pay.html"). */
+/** The demo store's link to the checkout page for an invoice, relative to `page` (for example "pay.html"). */
 export function invoiceUrl(page: string, invoice: Invoice): string {
   const params = new URLSearchParams({
     merchant: invoice.merchant,
@@ -119,7 +129,7 @@ export function invoiceUrl(page: string, invoice: Invoice): string {
   });
   if (invoice.label !== undefined) params.set('label', invoice.label);
   if (invoice.returnUrl !== undefined) params.set('return', invoice.returnUrl);
-  return `${page}?${params.toString()}`;
+  return `${page}#${params.toString()}`;
 }
 
 function isHttpUrl(text: string): boolean {

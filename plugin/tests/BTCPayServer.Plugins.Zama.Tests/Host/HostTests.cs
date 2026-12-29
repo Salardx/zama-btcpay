@@ -28,7 +28,8 @@ namespace BTCPayServer.Plugins.Zama.Tests.Host;
 /// fake decryption helper, and takes cUSDC invoices from creation to settlement: the store's address and its
 /// delegation, the invoice's reference and pay link, the checkout, payments found in InvoicePaid logs and decrypted by
 /// the helper, what must not count, a payment made after its invoice stopped being watched, a payment that waits for its
-/// decryption across a restart, and the plugin's pages as an administrator and a customer see them.
+/// decryption across a restart, and the plugin's pages as an administrator and a customer see them. Once on the direct
+/// route, and once with everything by way of a helper that goes through Nym's mixnet.
 /// Needs <c>ZAMA_TEST_POSTGRES</c> (a connection string whose user may create databases); without it the test is skipped.
 /// </summary>
 public class HostTests
@@ -45,17 +46,19 @@ public class HostTests
     /// <summary>Zama's plain USDC mock on the testnet: a token the store does not take.</summary>
     const string OtherToken = "0xf468c93b4f9c5fc72698d0674b7c5c61ced124dc";
 
-    [Fact]
-    public async Task Confidential_payments_settle_invoices_and_one_waiting_for_decryption_survives_a_restart()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confidential_payments_settle_invoices_and_one_waiting_for_decryption_survives_a_restart(bool throughNym)
     {
         var connectionString = Environment.GetEnvironmentVariable("ZAMA_TEST_POSTGRES");
         if (string.IsNullOrWhiteSpace(connectionString))
             Assert.Skip("Set ZAMA_TEST_POSTGRES to a PostgreSQL connection string to run the host test.");
 
-        var testnet = ZamaSettings.BscTestnet() with { Confirmations = 2 };
+        var testnet = ZamaSettings.BscTestnet() with { Confirmations = 2, ThroughNym = throughNym };
         await using var node = new FakeBscNode(testnet);
         node.Delegate(Merchant, HelperKey, testnet.Token, ulong.MaxValue);
-        await using var helper = new FakeHelper(HelperKey, testnet.ChainId, HelperSecret);
+        await using var helper = new FakeHelper(HelperKey, testnet.ChainId, HelperSecret, throughNym ? node : null);
 
         var database = "zama_host_" + Guid.NewGuid().ToString("N");
         var builder = new NpgsqlConnectionStringBuilder(connectionString);
@@ -81,7 +84,8 @@ public class HostTests
             ["TEST_RUNNER_ENABLED"] = "true",
             ["disable-registration"] = "false",
             ["DEBUG_PLUGINS"] = typeof(ZamaPlugin).Assembly.Location,
-            ["ZAMA_JSONRPC_URI"] = node.Url,
+            ["ZAMA_ROUTE"] = throughNym ? "nym" : "direct",
+            ["ZAMA_JSONRPC_URI"] = throughNym ? null : node.Url,
             ["ZAMA_HELPER_URL"] = helper.Url,
             ["ZAMA_HELPER_TOKEN"] = HelperSecret,
             ["ZAMA_CONFIRMATIONS"] = testnet.Confirmations.ToString(CultureInfo.InvariantCulture),
@@ -139,7 +143,7 @@ public class HostTests
             var reference = method.AdditionalData?["invoiceRef"]?.Value<string>() ?? "";
             Assert.Matches("^0x[0-9a-f]{64}$", reference);
             Assert.Equal(testnet.Checkout, method.AdditionalData?["checkout"]?.Value<string>());
-            Assert.StartsWith($"{address}/{ZamaSettings.PagesPath}/pay.html?merchant={Merchant}&amount=12.5&ref={reference}&checkout={testnet.Checkout}&",
+            Assert.StartsWith($"{address}/{ZamaSettings.PagesPath}/{testnet.PayPage}?merchant={Merchant}&amount=12.5&ref={reference}&checkout={testnet.Checkout}&",
                 method.PaymentLink);
 
             // The checkout shows no address, since a plain transfer to it carries no reference; its QR code and its button
@@ -238,10 +242,14 @@ public class HostTests
                 Assert.Contains(HelperKey, storePage, StringComparison.OrdinalIgnoreCase);
                 Assert.Contains("with no end date", storePage);
                 Assert.Contains("1 payment(s) found on chain wait for their amount to be decrypted", storePage);
+                if (throughNym)
+                    Assert.Contains($"The node and the relayer see its exit, {FakeHelper.Exit}.", storePage);
+                else
+                    Assert.DoesNotContain("id=\"RouteStatus\"", storePage);
 
                 var undelegatedPage = await Page(browser, $"/stores/{undelegated.Id}/zama");
                 Assert.Contains("has not delegated decryption", undelegatedPage);
-                Assert.Contains($"/{ZamaSettings.PagesPath}/merchant.html?merchant={Undelegated}&amp;delegate=", undelegatedPage);
+                Assert.Contains($"/{ZamaSettings.PagesPath}/{testnet.MerchantPage}?merchant={Undelegated}&amp;delegate=", undelegatedPage);
 
                 var invoicePage = await Page(browser, $"/invoices/{invoice.Id}");
                 Assert.Contains("zama-payment-details", invoicePage);
@@ -251,10 +259,10 @@ public class HostTests
             }
 
             // The pay page as a customer's browser loads it, with its own policy over BTCPay Server's.
-            using (var payPage = await customer.GetAsync($"/{ZamaSettings.PagesPath}/pay.html"))
+            using (var payPage = await customer.GetAsync($"/{ZamaSettings.PagesPath}/{testnet.PayPage}"))
             {
                 Assert.Equal(HttpStatusCode.OK, payPage.StatusCode);
-                Assert.Equal(UIZamaPayController.ContentSecurityPolicy, Header(payPage, "Content-Security-Policy"));
+                Assert.Equal(throughNym ? UIZamaPayController.NymPolicy : UIZamaPayController.DirectPolicy, Header(payPage, "Content-Security-Policy"));
                 Assert.Equal("no-referrer", Header(payPage, "Referrer-Policy"));
                 Assert.Contains("<span class=\"brand\">", await payPage.Content.ReadAsStringAsync());
             }
@@ -280,6 +288,8 @@ public class HostTests
             var payment = Assert.Single(Assert.Single(await api.GetInvoicePaymentMethods(secondInvoiceId)).Payments);
             Assert.Equal(3m, payment.Value);
             await host.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            // Through Nym the node was asked by way of the helper alone; that the server can reach no other is for RouteTests.
+            Assert.Equal(throughNym, node.Direct == 0);
         }
         finally
         {

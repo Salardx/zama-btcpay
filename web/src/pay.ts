@@ -1,20 +1,40 @@
 import './style.css';
 
 import { erc20Abi, parseEventLogs, type Hex } from 'viem';
+import { getTransaction } from 'viem/actions';
 import { bscTestnet } from 'viem/chains';
 
 import { checkoutAbi, mintAbi } from './abi.ts';
-import { CHECKOUT, TOKEN, UNDERLYING } from './config.ts';
+import { CHECKOUT, LOG_CHUNK, TOKEN, UNDERLYING } from './config.ts';
 import { clearValue } from './decrypted.ts';
 import { formatAmount, fundingStep, parseInvoice, type Invoice } from './invoice.ts';
-import { readUntil } from './retry.ts';
+import { patiently, readUntil } from './retry.ts';
+import { showDirectRoute } from './route-card.ts';
+import { pageRoute } from './route.ts';
 import { createSdk } from './sdk.ts';
-import { addressLink, byId, byIdAs, chooseWallet, runStep, setText, short, show, showError, txLink } from './ui.ts';
+import { settled } from './settled.ts';
+import {
+  addressLink,
+  byId,
+  byIdAs,
+  chooseWallet,
+  pageParameters,
+  runStep,
+  setText,
+  short,
+  show,
+  showError,
+  txLink,
+  withoutLeaving,
+} from './ui.ts';
 import { publicClient } from './wallet.ts';
 
-const parsed = parseInvoice(new URLSearchParams(location.search), CHECKOUT);
+if (pageRoute().name === 'direct') showDirectRoute();
+const parsed = parseInvoice(pageParameters(), CHECKOUT);
 if (parsed.ok) {
-  void start(parsed.value);
+  start(parsed.value).catch((error: unknown) => {
+    showError('connect-status', error);
+  });
 } else {
   show('bad-link');
   setText('bad-link-reason', parsed.error);
@@ -28,10 +48,12 @@ async function start(invoice: Invoice): Promise<void> {
   setText('invoice-ref', short(invoice.ref, 8));
   show('connect');
 
+  // Asked for at once: on the route through Nym it is 4.6 MB from the store's server.
+  const encryption = pageRoute().encryption();
   const wallet = await chooseWallet('wallets', 'connect-status');
   byId('wallets').replaceChildren();
   setText('connect-status', `Connected: ${wallet.address}`);
-  const sdk = createSdk(wallet);
+  const sdk = createSdk(wallet, await encryption);
   const token = sdk.createWrappedToken(TOKEN);
   setText('account', wallet.address);
 
@@ -133,7 +155,7 @@ async function start(invoice: Invoice): Promise<void> {
         account: wallet.address,
         chain: bscTestnet,
       });
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      const receipt = await patiently(() => publicClient.waitForTransactionReceipt({ hash }), { pausesMs: [2_000] });
       if (receipt.status !== 'success') throw new Error(`The mint transaction failed: ${hash}`);
       const minted = (publicUsdc ?? 0n) + step.units;
       publicUsdc = minted;
@@ -160,25 +182,44 @@ async function start(invoice: Invoice): Promise<void> {
         await token.setOperator(invoice.checkout);
       }
       setText('pay-status', 'Encrypting the amount in this browser…');
-      const encrypted = await sdk.encrypt({
-        values: [{ type: 'euint64', value: invoice.amount }],
-        contractAddress: invoice.checkout,
-        userAddress: wallet.address,
-      });
+      // The SDK first checks Zama's key on Ethereum's test network and gives that some 40 seconds, less than the mixnet
+      // can take to replace a tunnel. A second try starts it afresh.
+      const encrypt = () =>
+        sdk.encrypt({
+          values: [{ type: 'euint64', value: invoice.amount }],
+          contractAddress: invoice.checkout,
+          userAddress: wallet.address,
+        });
+      const [encrypted, after] = await Promise.all([
+        patiently(encrypt, { pausesMs: [2_000] }),
+        patiently(() => publicClient.getBlockNumber({ cacheTime: 0 }), { pausesMs: [2_000] }),
+      ]);
       const [handle] = encrypted.encryptedValues;
       if (handle === undefined) throw new Error('The encryption returned nothing.');
       setText('pay-status', 'Confirm the payment in the wallet.');
-      const hash = await wallet.walletClient.writeContract({
-        address: invoice.checkout,
-        abi: checkoutAbi,
-        functionName: 'pay',
-        args: [TOKEN, invoice.ref, invoice.merchant, handle, encrypted.inputProof],
-        account: wallet.address,
-        chain: bscTestnet,
+      const receipt = await withoutLeaving(async () => {
+        const hash = await wallet.walletClient.writeContract({
+          address: invoice.checkout,
+          abi: checkoutAbi,
+          functionName: 'pay',
+          args: [TOKEN, invoice.ref, invoice.merchant, handle, encrypted.inputProof],
+          account: wallet.address,
+          chain: bscTestnet,
+        });
+        byId('pay-status').replaceChildren(
+          'Sent as ',
+          txLink(hash),
+          '. Waiting for the block… Keep this page open until then: a new one would offer the payment again.',
+        );
+        // It is on its way, whatever happens to the questions about it: the page asks until it knows how it ended.
+        const slot = patiently(() => getTransaction(wallet.walletClient, { hash }));
+        const sent = { hash, checkout: invoice.checkout, ref: invoice.ref, merchant: invoice.merchant };
+        return settled(publicClient, { ...sent, payer: wallet.address, after, slot }, LOG_CHUNK);
       });
-      setText('pay-status', 'Waiting for the block…');
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== 'success') throw new Error(`The payment transaction failed: ${hash}`);
+      if (receipt === undefined) {
+        throw new Error('Nothing was paid: the wallet sent another transaction in its place. You can pay again.');
+      }
+      if (receipt.status !== 'success') throw new Error(`The payment transaction failed: ${receipt.transactionHash}`);
       const [event] = parseEventLogs({ abi: checkoutAbi, logs: receipt.logs, eventName: 'InvoicePaid' });
       if (event === undefined) throw new Error('The transaction carries no payment event.');
       // The payment is on chain from here. The page says so at once, and offers no second payment unless the
@@ -188,7 +229,7 @@ async function start(invoice: Invoice): Promise<void> {
       setText('pay-status', '');
       show('funds', false);
       show('pay', false);
-      finish(invoice, hash, event.args);
+      finish(invoice, receipt.transactionHash, event.args);
       outcome('decrypting');
       const paid = await sdk.decryption
         .decryptValues([{ encryptedValue: event.args.amount, contractAddress: TOKEN }])

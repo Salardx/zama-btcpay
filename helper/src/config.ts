@@ -1,3 +1,4 @@
+import { bscTestnet } from '@zama-fhe/sdk/chains';
 import { isHex, type Hex } from 'viem';
 
 export interface HelperConfig {
@@ -7,8 +8,10 @@ export interface HelperConfig {
   readonly token: string;
   readonly host: string;
   readonly port: number;
-  /** BNB Smart Chain testnet JSON-RPC; unset means the Zama SDK's default public node. */
-  readonly rpcUrl: string | undefined;
+  /** BNB Smart Chain testnet JSON-RPC; by default the public node that Zama's SDK names, or LOGS_NODE through Nym. */
+  readonly rpcUrl: string;
+  /** How the helper reaches the chain's node and Zama's relayer: straight from this server, or through Nym's mixnet. */
+  readonly route: 'direct' | 'nym';
 }
 
 export class ConfigError extends Error {
@@ -19,6 +22,8 @@ export class ConfigError extends Error {
 }
 
 const MIN_TOKEN_LENGTH = 32;
+/** Through Nym the plugin reads its payment logs by way of the helper, and BNB Chain's own nodes refuse eth_getLogs. */
+const LOGS_NODE = 'https://bsc-testnet-rpc.publicnode.com';
 
 /** Reads the configuration from environment variables, reporting every problem at once. */
 export function readConfig(env: Readonly<Record<string, string | undefined>>): HelperConfig {
@@ -46,11 +51,18 @@ export function readConfig(env: Readonly<Record<string, string | undefined>>): H
     problems.push(`HELPER_PORT must be a port number, not "${portText}".`);
   }
 
-  const rpcUrl = setting('HELPER_RPC_URL');
-  if (rpcUrl !== undefined && !/^https?:\/\//.test(rpcUrl)) {
+  const route = setting('HELPER_ROUTE') ?? 'direct';
+  if (route !== 'direct' && route !== 'nym') {
+    problems.push(`HELPER_ROUTE must be "direct" or "nym", not "${route}".`);
+  }
+
+  const rpcUrl = setting('HELPER_RPC_URL') ?? (route === 'nym' ? LOGS_NODE : bscTestnet.network);
+  if (!URL.canParse(rpcUrl) || !/^https?:\/\//.test(rpcUrl)) {
     problems.push('HELPER_RPC_URL must be an http(s) URL.');
+  } else if (route === 'nym' && !rpcUrl.startsWith('https://')) {
+    problems.push('HELPER_RPC_URL must be https with HELPER_ROUTE=nym: the exit of the mixnet reads plain HTTP.');
   }
 
   if (problems.length > 0) throw new ConfigError(problems);
-  return { delegateKey: delegateKey as Hex, token, host, port, rpcUrl };
+  return { delegateKey: delegateKey as Hex, token, host, port, rpcUrl, route: route as HelperConfig['route'] };
 }

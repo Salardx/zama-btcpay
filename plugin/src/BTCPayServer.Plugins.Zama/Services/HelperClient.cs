@@ -25,8 +25,16 @@ public sealed class HelperException(HelperFailureKind kind, string message, Exce
     public HelperFailureKind Kind { get; } = kind;
 }
 
-/// <summary>What the helper says about itself: the key merchants delegate to, and its chain.</summary>
-public sealed record HelperInfo(string Delegate, long ChainId);
+/// <summary>What the helper says about itself: the key merchants delegate to, its chain, and its tunnel if this server uses one.</summary>
+public sealed record HelperInfo(string Delegate, long ChainId, NymTunnel? Tunnel = null);
+
+/// <summary>The helper's tunnel through Nym's mixnet, as the helper reports it.</summary>
+/// <param name="Stands">Whether a tunnel stands. While none does, requests wait for the next one; none goes another way.</param>
+/// <param name="Since">Since when a tunnel stands, or since when none does.</param>
+/// <param name="Exit">The address that the chain's node and Zama's relayer see: the mixnet's exit, not this server's.</param>
+/// <param name="LastProblem">Why the last tunnel ended or did not come up.</param>
+/// <param name="Refused">Hosts that something tried to reach around the mixnet; the helper refused each.</param>
+public sealed record NymTunnel(bool Stands, DateTimeOffset? Since, string? Exit, string? LastProblem, IReadOnlyList<string> Refused);
 
 /// <summary>
 /// The decryption helper next to BTCPay Server (../helper): a small Node service on Zama's SDK, which is TypeScript
@@ -43,7 +51,21 @@ public sealed class HelperClient(HttpClient http, ZamaSettings settings)
         var body = await SendAsync(HttpMethod.Get, "v1/info", null, cancellationToken);
         if (!Evm.EvmFormat.TryNormalizeAddress(Text(body["delegate"]), out var normalized))
             throw new HelperException(HelperFailureKind.Unavailable, "The helper named no valid delegate address.");
-        return new HelperInfo(normalized, body["chainId"] is JsonValue chain && chain.TryGetValue<long>(out var chainId) ? chainId : 0);
+        var chainId = body["chainId"] is JsonValue chain && chain.TryGetValue<long>(out var id) ? id : 0;
+        return new HelperInfo(normalized, chainId, settings.ThroughNym ? Tunnel(body["route"] as JsonObject) : null);
+    }
+
+    /// <summary>The tunnel in the helper's own words. A helper that names another route, or none as older ones do, is of no use here.</summary>
+    static NymTunnel Tunnel(JsonObject? route)
+    {
+        if (Text(route?["name"]) != "nym")
+            throw new HelperException(HelperFailureKind.Unavailable, "The helper does not go through Nym's mixnet: start it with HELPER_ROUTE=nym.");
+        return new NymTunnel(
+            Text(route?["state"]) == "ready",
+            DateTimeOffset.TryParse(Text(route?["since"]), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var since) ? since : null,
+            Text(route?["exit"]),
+            Text(route?["lastProblem"]),
+            route?["refused"] is JsonArray refused ? refused.Select(Text).OfType<string>().ToArray() : []);
     }
 
     /// <summary>The amounts behind <paramref name="handles"/>, in token units, decrypted for <paramref name="delegator"/>.</summary>

@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { defineConfig } from 'vite';
+import { defineConfig, normalizePath, type Plugin } from 'vite';
 
 /** Where `npm run deploy:bsc-testnet` in ../contracts records the checkout contract. */
 const deployment = new URL('../contracts/ignition/deployments/chain-97/', import.meta.url);
@@ -34,19 +36,59 @@ function readDeployment(): Deployment {
 
 const { address, block } = readDeployment();
 
+/**
+ * The browser's own guard of the pages that go through Nym's mixnet: they may connect to the server they came from and
+ * to nobody else. Workers start from blob: URLs, which this policy binds as well. nym-tunnel.html, their hidden frame,
+ * may connect to Nym and to nobody else.
+ */
+const NYM_PAGE_POLICY =
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src blob:; connect-src 'self' data: blob:; " +
+  "img-src 'self' data:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'";
+
+/** Makes pay-nym.html and merchant-nym.html from the direct pages: the same page, that policy, and src/nym/ as script. */
+function nymPages(): Plugin {
+  const root = fileURLToPath(new URL('./', import.meta.url));
+  const names = ['pay', 'merchant'];
+  const sourceOf = (id: string) => names.find((name) => basename(id) === `${name}-nym.html`);
+  const replaceOnce = (text: string, from: string, to: string) => {
+    if (text.split(from).length !== 2) throw new Error(`Not exactly once in the page: ${from}`);
+    return text.replace(from, to);
+  };
+  return {
+    name: 'nym-pages',
+    enforce: 'pre',
+    resolveId: (id) => (sourceOf(id) === undefined ? undefined : normalizePath(`${root}${basename(id)}`)),
+    load(id) {
+      const name = sourceOf(id);
+      if (name === undefined) return undefined;
+      const page = readFileSync(`${root}${name}.html`, 'utf8').replaceAll('\r\n', '\n');
+      const first = '<meta charset="utf-8" />\n';
+      // Chrome looks up the hosts that a page links to before anyone follows a link.
+      const policy =
+        `${first}    <meta http-equiv="Content-Security-Policy" content="${NYM_PAGE_POLICY}" />\n` +
+        '    <meta http-equiv="x-dns-prefetch-control" content="off" />\n';
+      return replaceOnce(replaceOnce(page, first, policy), `./src/${name}.ts`, `./src/nym/${name}.ts`);
+    },
+  };
+}
+
 export default defineConfig({
   // Relative links, so the pages work from any folder (GitHub Pages serves them under the repository's name).
   base: './',
+  plugins: [nymPages()],
   define: {
     __CHECKOUT_ADDRESS__: JSON.stringify(address),
     __CHECKOUT_BLOCK__: JSON.stringify(block),
   },
   build: {
     target: 'es2022',
-    // Zama's FHE runtime ships as WebAssembly inlined in JavaScript: a few MB, loaded by the pay and merchant pages.
-    chunkSizeWarningLimit: 5_000,
+    // The licences of what the pages bundle, Zama's SDK and Nym's client among them, go wherever the pages go.
+    license: { fileName: 'licenses.md' },
+    // Zama's FHE runtime ships as WebAssembly inlined in JavaScript: a few MB, loaded by the pay and merchant pages. So
+    // does Nym's client: 18 MB, 6.5 MB of it on the wire, loaded by nym-tunnel.html alone.
+    chunkSizeWarningLimit: 19_000,
     rolldownOptions: {
-      input: { index: 'index.html', pay: 'pay.html', merchant: 'merchant.html' },
+      input: ['index.html', 'pay.html', 'merchant.html', 'pay-nym.html', 'merchant-nym.html', 'nym-tunnel.html'],
     },
   },
   worker: { format: 'es' },

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- A hidden frame of the pages that go through Nym's mixnet: it holds their tunnel, and may connect to Nym alone. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src blob:; connect-src wss: https://validator.nymtech.net; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Tunnel through Nym's mixnet</title>
+    <script type="module" src="./src/nym/tunnel-frame.ts"></script>
+  </head>
+  <body></body>
+</html>

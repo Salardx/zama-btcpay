@@ -5,6 +5,7 @@ import {
   formatAmount,
   fundingStep,
   invoiceUrl,
+  linkParameters,
   newRef,
   parseAmount,
   parseInvoice,
@@ -137,10 +138,28 @@ void describe('invoice links', () => {
       returnUrl: 'https://shop.example/?a=1&b=2',
     };
     const url = invoiceUrl('pay.html', invoice);
-    assert.ok(url.startsWith('pay.html?'));
-    const parsed = parseInvoice(new URLSearchParams(url.split('?')[1]), undefined);
-    assert.ok(parsed.ok);
-    assert.deepEqual(parsed.value, invoice);
+    const { pathname, search, hash } = new URL(url, 'https://demo.example/');
+    assert.equal(pathname, '/pay.html');
+    // What a browser asks the demo's host for names nothing of the invoice.
+    assert.equal(search, '');
+    // Nor does it matter what a social network adds to the link.
+    for (const added of [search, '?fbclid=IwAR0&ref=share']) {
+      const parsed = parseInvoice(linkParameters({ search: added, hash }), undefined);
+      assert.ok(parsed.ok);
+      assert.deepEqual(parsed.value, invoice);
+    }
+  });
+
+  void it("reads BTCPay Server's links, which carry the invoice in the query", () => {
+    const { search, hash } = new URL(`https://shop.example/pay.html?merchant=${MERCHANT}&amount=1.5#top`);
+    assert.deepEqual(
+      [...linkParameters({ search, hash })],
+      [
+        ['merchant', MERCHANT],
+        ['amount', '1.5'],
+      ],
+    );
+    assert.deepEqual([...linkParameters({ search: '', hash: '' })], []);
   });
 
   void it('makes a different 32-byte reference each time', () => {

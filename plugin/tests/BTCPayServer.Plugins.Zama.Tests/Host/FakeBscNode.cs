@@ -27,6 +27,10 @@ internal sealed class FakeBscNode(ZamaSettings settings) : LoopbackServer
     readonly ConcurrentDictionary<string, int> calls = new();
     long head = 150_000_000;
     int transactions;
+    int direct;
+
+    /// <summary>How many requests came to the node itself, not by way of the helper.</summary>
+    public int Direct => Volatile.Read(ref direct);
 
     /// <summary>How many times the plugin called <paramref name="method"/>.</summary>
     public int Calls(string method) => calls.GetValueOrDefault(method);
@@ -94,6 +98,13 @@ internal sealed class FakeBscNode(ZamaSettings settings) : LoopbackServer
 
     protected override (int Status, string Json) Answer(HttpListenerRequest request, string body)
     {
+        Interlocked.Increment(ref direct);
+        return (200, Answer(body));
+    }
+
+    /// <summary>The answer to a JSON-RPC request, whoever brings it.</summary>
+    public string Answer(string body)
+    {
         var call = JsonNode.Parse(body)!.AsObject();
         var method = call["method"]!.GetValue<string>();
         calls.AddOrUpdate(method, 1, (_, count) => count + 1);
@@ -106,7 +117,7 @@ internal sealed class FakeBscNode(ZamaSettings settings) : LoopbackServer
         {
             reply["error"] = new JsonObject { ["code"] = failure.Code, ["message"] = failure.Message };
         }
-        return (200, reply.ToJsonString());
+        return reply.ToJsonString();
     }
 
     JsonNode? Reply(string method, JsonArray parameters)

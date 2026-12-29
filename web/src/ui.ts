@@ -1,6 +1,8 @@
 import type { Hex } from 'viem';
 
 import { EXPLORER } from './config.ts';
+import { describeError } from './describe-error.ts';
+import { linkParameters } from './invoice.ts';
 import { connect, discoverWallets, type Wallet, type WalletInfo } from './wallet.ts';
 
 /** The element with this id; the pages are static, so a missing one is a bug. */
@@ -25,6 +27,17 @@ export function show(id: string, visible = true): void {
   byId(id).hidden = !visible;
 }
 
+/**
+ * What the link to this page carries. A browser loads nothing when only the part behind the "#" changes, so the page
+ * then loads itself: otherwise it would go on showing the invoice of the link before.
+ */
+export function pageParameters(): URLSearchParams {
+  addEventListener('hashchange', () => {
+    location.reload();
+  });
+  return linkParameters(location);
+}
+
 export function short(hex: string, keep = 6): string {
   return hex.length <= keep * 2 + 2 ? hex : `${hex.slice(0, keep + 2)}…${hex.slice(-keep)}`;
 }
@@ -45,18 +58,6 @@ export function txLink(hash: Hex): HTMLAnchorElement {
 
 export function addressLink(address: string): HTMLAnchorElement {
   return link(`${EXPLORER}/address/${address}`, short(address));
-}
-
-/** A message a person can act on, from whatever a wallet, the SDK or a node threw. */
-function describeError(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  if (code === 4001 || code === 'SIGNING_REJECTED' || code === 'ACTION_REJECTED') return 'Cancelled in the wallet.';
-  if (error instanceof Error) {
-    const shortMessage = (error as { shortMessage?: unknown }).shortMessage;
-    const text = typeof shortMessage === 'string' ? shortMessage : error.message;
-    return text.split('\n')[0] ?? text;
-  }
-  return String(error);
 }
 
 /** Writes `error` to the status element `statusId`, marked as an error. */
@@ -87,6 +88,19 @@ export async function runStep(
   } finally {
     button.textContent = idle;
     button.disabled = false;
+  }
+}
+
+/** Runs `task`. Whoever leaves the page meanwhile, or loads it again, is first asked by the browser, in its own words. */
+export async function withoutLeaving<T>(task: () => Promise<T>): Promise<T> {
+  const ask = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+  };
+  addEventListener('beforeunload', ask);
+  try {
+    return await task();
+  } finally {
+    removeEventListener('beforeunload', ask);
   }
 }
 

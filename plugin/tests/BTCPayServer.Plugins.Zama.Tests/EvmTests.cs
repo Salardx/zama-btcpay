@@ -160,5 +160,21 @@ public class EvmTests
             Rpc(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"limit exceeded"}}""").BlockNumberAsync(CancellationToken.None));
         Assert.Equal(-32005, error.Code);
         Assert.Equal("eth_blockNumber: limit exceeded", error.Message);
+        Assert.False(error.ReceiptsDropped);
+        var pruned = await Assert.ThrowsAsync<RpcException>(() =>
+            Rpc(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"error":{"code":4444,"message":"pruned history unavailable"}}""")
+                .GetLogsAsync(Checkout, InvoicePaid.Topic, 1, 2, CancellationToken.None));
+        Assert.True(pruned.ReceiptsDropped);
+    }
+
+    [Fact]
+    public async Task Tells_the_helpers_reason_and_never_a_nodes_own_words()
+    {
+        const string refusal = """{"error":"upstream_failed","message":"The node could not be asked: no tunnel through Nym's mixnet stands."}""";
+        async Task<string> Message(bool viaHelper) => (await Assert.ThrowsAsync<RpcException>(() =>
+            new EvmRpcClient(new HttpClient(new FakeHttp((_, _) => FakeHttp.Json(HttpStatusCode.BadGateway, refusal))), new Uri("http://node.test/"), viaHelper)
+                .BlockNumberAsync(CancellationToken.None))).Message;
+        Assert.Equal("eth_blockNumber: the helper answered HTTP 502: The node could not be asked: no tunnel through Nym's mixnet stands.", await Message(viaHelper: true));
+        Assert.Equal("eth_blockNumber: the node answered HTTP 502.", await Message(viaHelper: false));
     }
 }

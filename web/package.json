@@ -10,6 +10,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && vite build",
+    "zama-key": "node scripts/fetch-zama-key.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint . && prettier --check .",
@@ -17,6 +18,7 @@
     "knip": "knip"
   },
   "dependencies": {
+    "@nymproject/mix-fetch": "3.1.2",
     "@zama-fhe/sdk": "3.10.0",
     "viem": "2.58.15"
   },

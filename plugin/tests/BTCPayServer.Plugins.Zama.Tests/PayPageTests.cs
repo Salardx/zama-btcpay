@@ -28,6 +28,7 @@ public class PayPageTests
         builder.Services.AddControllers(options =>
             {
                 // As in BTCPay Server's Startup.
+                options.Filters.Add(new XFrameOptionsAttribute(XFrameOptionsAttribute.XFrameOptions.Deny));
                 options.Filters.Add(new XContentTypeOptionsAttribute("nosniff"));
                 options.Filters.Add(new ReferrerPolicyAttribute("same-origin"));
                 options.Filters.Add(new ContentSecurityPolicyAttribute(CSPTemplate.AntiXSS));
@@ -48,20 +49,31 @@ public class PayPageTests
         {
             Assert.Equal("script-src 'self'", Header(control, "Content-Security-Policy"));
             Assert.Equal("same-origin", Header(control, "Referrer-Policy"));
+            Assert.Equal("DENY", Header(control, "X-Frame-Options"));
         }
 
-        using var page = await http.GetAsync($"/{ZamaSettings.PagesPath}/pay.html");
-        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-        Assert.Equal(UIZamaPayController.ContentSecurityPolicy, Header(page, "Content-Security-Policy"));
-        Assert.Equal("no-referrer", Header(page, "Referrer-Policy"));
-        Assert.Equal("nosniff", Header(page, "X-Content-Type-Options"));
-        Assert.Equal("no-cache", page.Headers.CacheControl?.ToString());
-        Assert.Equal("text/html", page.Content.Headers.ContentType?.MediaType);
+        foreach (var (name, policy) in new[]
+                 {
+                     ("pay.html", UIZamaPayController.DirectPolicy), ("merchant.html", UIZamaPayController.DirectPolicy),
+                     ("pay-nym.html", UIZamaPayController.NymPolicy), ("merchant-nym.html", UIZamaPayController.NymPolicy),
+                     ("nym-tunnel.html", UIZamaPayController.TunnelPolicy),
+                 })
+        {
+            using var page = await http.GetAsync($"/{ZamaSettings.PagesPath}/{name}");
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            Assert.Equal(policy, Header(page, "Content-Security-Policy"));
+            // The tunnel runs in a frame of the page; the policies' frame-ancestors decide where browsers know them.
+            Assert.Equal("SAMEORIGIN", Header(page, "X-Frame-Options"));
+            Assert.Equal("no-referrer", Header(page, "Referrer-Policy"));
+            Assert.Equal("nosniff", Header(page, "X-Content-Type-Options"));
+            Assert.Equal("no-cache", page.Headers.CacheControl?.ToString());
+            Assert.Equal("text/html", page.Content.Headers.ContentType?.MediaType);
+        }
 
         var script = UIZamaPayController.Files.Keys.First(name => name.StartsWith("assets/", StringComparison.Ordinal) && name.EndsWith(".js", StringComparison.Ordinal));
         using var asset = await http.GetAsync($"/{ZamaSettings.PagesPath}/{script}");
         Assert.Equal(HttpStatusCode.OK, asset.StatusCode);
-        Assert.Equal(UIZamaPayController.ContentSecurityPolicy, Header(asset, "Content-Security-Policy"));
+        Assert.Equal(UIZamaPayController.DirectPolicy, Header(asset, "Content-Security-Policy"));
         Assert.Equal("no-referrer", Header(asset, "Referrer-Policy"));
         Assert.Contains("immutable", asset.Headers.CacheControl?.ToString());
         Assert.Equal("text/javascript", asset.Content.Headers.ContentType?.MediaType);

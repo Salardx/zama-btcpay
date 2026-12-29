@@ -21,8 +21,10 @@ const ITEMS: readonly Item[] = [
 
 const merchantInput = byIdAs('store-merchant', HTMLInputElement);
 const merchantLink = byIdAs('merchant-link', HTMLAnchorElement);
+const throughNym = byIdAs('through-nym', HTMLInputElement);
 merchantInput.value = DEMO_MERCHANT;
 merchantInput.addEventListener('input', updateMerchantLink);
+throughNym.addEventListener('change', updateMerchantLink);
 updateMerchantLink();
 
 if (CHECKOUT !== undefined) byId('contract').replaceChildren(addressLink(CHECKOUT));
@@ -61,9 +63,14 @@ function typedMerchant(): Address | undefined {
   return isAddress(text, { strict: false }) ? getAddress(text) : undefined;
 }
 
+/** The page of that name on the route the visitor chose. */
+function pageFor(name: 'pay' | 'merchant'): string {
+  return `./${name}${throughNym.checked ? '-nym' : ''}.html`;
+}
+
 function updateMerchantLink(): void {
   const merchant = typedMerchant();
-  merchantLink.href = merchant === undefined ? './merchant.html' : `./merchant.html?merchant=${merchant}`;
+  merchantLink.href = pageFor('merchant') + (merchant === undefined ? '' : `#merchant=${merchant}`);
 }
 
 /** Makes an invoice for `item`, as a BTCPay Server would, and opens the checkout page for it. */
@@ -75,7 +82,7 @@ function checkout(item: Item): void {
   back.search = '';
   back.hash = '';
   location.assign(
-    invoiceUrl('./pay.html', {
+    invoiceUrl(pageFor('pay'), {
       merchant,
       amount: item.price,
       ref: newRef(),

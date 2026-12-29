@@ -4,11 +4,16 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { getAddress, isAddress, type Address, type Hex } from 'viem';
 
 import { DecryptFailure, type Decryptor, type FailureKind } from './decryptor.ts';
+import type { Route } from './route.ts';
 
 /** The most handles one request may ask for. */
 export const MAX_HANDLES = 50;
 const MAX_BODY_BYTES = 64 * 1024;
 const HANDLE = /^0x[0-9a-fA-F]{64}$/;
+/** What the plugin asks the chain's node: reads, and only the ones it makes. */
+const CHAIN_READS = new Set(['eth_blockNumber', 'eth_call', 'eth_chainId', 'eth_getBlockByNumber', 'eth_getLogs']);
+
+const ENDPOINTS = new Set(['/v1/info', '/v1/decrypt', '/v1/rpc']);
 
 const STATUS_BY_KIND: Readonly<Record<FailureKind, number>> = {
   not_delegated: 403,
@@ -19,9 +24,10 @@ const STATUS_BY_KIND: Readonly<Record<FailureKind, number>> = {
 
 interface Reply {
   readonly status: number;
+  /** JSON to be: a value, or bytes that hold JSON already. */
   readonly body: unknown;
-  /** How many handles the request carried, for the log line. Never the values. */
-  readonly handles?: number;
+  /** What the log line says of the request beyond its path: how many handles, or which read. Never a value. */
+  readonly note?: string;
 }
 
 class HttpError extends Error {
@@ -35,22 +41,28 @@ class HttpError extends Error {
   }
 }
 
+export interface HelperServices {
+  readonly decryptor: Decryptor;
+  readonly route: Route;
+  /** The chain's node, for `/v1/rpc`. */
+  readonly nodeUrl: string;
+  readonly token: string;
+  readonly log: (line: string) => void;
+}
+
 /**
  * The helper's HTTP API, for the BTCPay Server plugin next to it:
  * - `GET /health`: liveness, no secret needed;
- * - `GET /v1/info`: the address merchants delegate to, and the chain;
- * - `POST /v1/decrypt` with `{ delegator, contract, handles }`: the clear amounts, as decimal strings.
+ * - `GET /v1/info`: the address merchants delegate to, the chain, and the route with its state;
+ * - `POST /v1/decrypt` with `{ delegator, contract, handles }`: the clear amounts, as decimal strings;
+ * - `POST /v1/rpc` with a JSON-RPC read of the chain, while the route is Nym: the plugin's way into the mixnet.
  *
- * Everything but `/health` needs `Authorization: Bearer <token>`. The log carries the method, path, status,
- * duration and number of handles: never an amount, a handle or the token.
+ * Everything but `/health` needs `Authorization: Bearer <token>`. A caller that sends `Helper-Route: nym` is refused
+ * unless that is the helper's route, so a helper set up otherwise cannot take its requests around the mixnet. The log
+ * carries the method, path, status, duration, the number of handles and the name of a read: never an amount, a handle,
+ * an address or the token.
  */
-export function createHelperServer(
-  decryptor: Decryptor,
-  token: string,
-  log: (line: string) => void = (line) => {
-    console.log(line);
-  },
-): Server {
+export function createHelperServer({ decryptor, route: way, nodeUrl, token, log }: HelperServices): Server {
   const expected = digest(token);
 
   async function route(req: IncomingMessage): Promise<Reply> {
@@ -59,15 +71,25 @@ export function createHelperServer(
       if (req.method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Use GET.');
       return { status: 200, body: { ok: true } };
     }
-    if (path !== '/v1/info' && path !== '/v1/decrypt') throw new HttpError(404, 'not_found', 'No such endpoint.');
+    if (!ENDPOINTS.has(path)) throw new HttpError(404, 'not_found', 'No such endpoint.');
     if (!authorized(req.headers.authorization, expected)) {
       throw new HttpError(401, 'unauthorized', 'Send the shared secret as a bearer token.');
     }
+    const status = way.status();
+    const asked = path === '/v1/rpc' ? 'nym' : (req.headers['helper-route'] ?? status.name);
+    if (asked !== status.name) {
+      throw new HttpError(
+        409,
+        'wrong_route',
+        `This needs a helper with HELPER_ROUTE=nym; its route is ${status.name}.`,
+      );
+    }
     if (path === '/v1/info') {
       if (req.method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Use GET.');
-      return { status: 200, body: { delegate: decryptor.delegate, chainId: decryptor.chainId } };
+      return { status: 200, body: { delegate: decryptor.delegate, chainId: decryptor.chainId, route: status } };
     }
     if (req.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Use POST.');
+    if (path === '/v1/rpc') return readChain(await readBody(req));
     const request = parseDecryptRequest(await readBody(req));
     const decrypted = await decryptor.decrypt(request);
     const values: Record<Hex, string> = {};
@@ -76,7 +98,27 @@ export function createHelperServer(
       if (value === undefined) throw new DecryptFailure('upstream_failed', `No value came back for ${handle}.`);
       values[handle] = value.toString();
     }
-    return { status: 200, body: { values }, handles: request.handles.length };
+    return { status: 200, body: { values }, note: `handles=${request.handles.length}` };
+  }
+
+  /** Passes one read on to the chain's node, and its answer back as it came. */
+  async function readChain(text: string): Promise<Reply> {
+    const { id = null, method, params } = parseObject(text);
+    if (typeof method !== 'string' || !CHAIN_READS.has(method)) {
+      throw new HttpError(403, 'not_a_read', `Only these pass: ${[...CHAIN_READS].join(', ')}.`);
+    }
+    const headers = { 'content-type': 'application/json' };
+    // Made of what was checked, not `text` itself: a node might read that differently when it names a field twice.
+    const body = JSON.stringify({ jsonrpc: '2.0', id, method, params });
+    try {
+      const response = await way.fetch(nodeUrl, { method: 'POST', headers, body });
+      if (response.ok) return { status: 200, body: new Uint8Array(await response.arrayBuffer()), note: method };
+      const message = `The chain's node answered with HTTP ${response.status}.`;
+      return { status: 502, body: { error: 'upstream_failed', message }, note: method };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { status: 502, body: { error: 'upstream_failed', message }, note: method };
+    }
   }
 
   return createServer((req, res) => {
@@ -92,12 +134,12 @@ export function createHelperServer(
         return { status: 500, body: { error: 'internal', message: 'Unexpected error.' } };
       })
       .then((reply) => {
-        const payload = JSON.stringify(reply.body);
+        const payload = reply.body instanceof Uint8Array ? reply.body : JSON.stringify(reply.body);
         res.writeHead(reply.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(payload);
         const path = new URL(req.url ?? '/', 'http://helper').pathname;
-        const handles = reply.handles === undefined ? '' : ` handles=${reply.handles}`;
-        log(`${req.method ?? '?'} ${path} ${reply.status} ${Math.round(performance.now() - started)}ms${handles}`);
+        const note = reply.note === undefined ? '' : ` ${reply.note}`;
+        log(`${req.method ?? '?'} ${path} ${reply.status} ${Math.round(performance.now() - started)}ms${note}`);
       })
       .catch(() => {
         res.destroy();
@@ -126,7 +168,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function parseDecryptRequest(text: string): { delegator: Address; contract: Address; handles: Hex[] } {
+function parseObject(text: string): Readonly<Record<string, unknown>> {
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -134,7 +176,11 @@ function parseDecryptRequest(text: string): { delegator: Address; contract: Addr
     throw new HttpError(400, 'bad_json', 'The body is not JSON.');
   }
   if (typeof body !== 'object' || body === null) throw new HttpError(400, 'bad_request', 'Send a JSON object.');
-  const { delegator, contract, handles } = body as Record<string, unknown>;
+  return body as Record<string, unknown>;
+}
+
+function parseDecryptRequest(text: string): { delegator: Address; contract: Address; handles: Hex[] } {
+  const { delegator, contract, handles } = parseObject(text);
   const address = (value: unknown, name: string): Address => {
     if (typeof value !== 'string' || !isAddress(value, { strict: false })) {
       throw new HttpError(400, 'bad_request', `"${name}" must be an address.`);

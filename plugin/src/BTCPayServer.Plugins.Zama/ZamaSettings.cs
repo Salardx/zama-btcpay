@@ -37,12 +37,25 @@ public sealed record ZamaSettings
     public required int Confirmations { get; init; }
     public Uri? HelperUri { get; init; }
     public string? HelperToken { get; init; }
+    /// <summary>
+    /// Whether all that this server and its customers' browsers ask about cUSDC goes through Nym's mixnet. The helper
+    /// holds the server's tunnel, so the chain's node is asked by way of it, and the checkout opens the page that sets up
+    /// a tunnel in the customer's browser.
+    /// </summary>
+    public bool ThroughNym { get; init; }
     /// <summary>Explorer link with <c>{0}</c> for a transaction hash.</summary>
     public required string ExplorerTransaction { get; init; }
     /// <summary>Explorer link with <c>{0}</c> for an address.</summary>
     public required string ExplorerAddress { get; init; }
     /// <summary>Why the plugin takes no payments on this server, or null when it does.</summary>
     public string? Problem { get; init; }
+
+    /// <summary>The chain's node, as messages and the store's page name it.</summary>
+    public string NodeName => ThroughNym ? "the helper's, through Nym's mixnet" : RpcUri.Host;
+    /// <summary>The page the checkout opens for a customer.</summary>
+    public string PayPage => ThroughNym ? "pay-nym.html" : "pay.html";
+    /// <summary>The page where a merchant delegates decryption.</summary>
+    public string MerchantPage => ThroughNym ? "merchant-nym.html" : "merchant.html";
 
     /// <summary>BNB Smart Chain testnet, chain 97, with the ConfidentialCheckout deployed on 22 Dec 2026 and Zama's cUSDC.</summary>
     public static ZamaSettings BscTestnet() => new()
@@ -102,6 +115,17 @@ public sealed record ZamaSettings
                 problems.Add("ZAMA_HELPER_URL is not an http(s) URL.");
         }
         settings = settings with { HelperToken = Setting("ZAMA_HELPER_TOKEN") };
+        // Whatever is not plainly "direct" keeps this server from asking anyone directly, a misspelt "nym" included.
+        if (Setting("ZAMA_ROUTE") is { } route && route != "direct")
+        {
+            settings = settings with { ThroughNym = true, RpcUri = new Uri(settings.HelperUri!, "v1/rpc") };
+            if (route != "nym")
+                problems.Add("ZAMA_ROUTE must be direct or nym.");
+            if (Setting("ZAMA_JSONRPC_URI") is not null)
+                problems.Add("ZAMA_JSONRPC_URI names a node for this server to ask directly. With ZAMA_ROUTE=nym the helper asks the node: name it in the helper's HELPER_RPC_URL instead.");
+            if (settings.HelperToken is null)
+                problems.Add("ZAMA_ROUTE=nym needs ZAMA_HELPER_TOKEN: the helper holds the tunnel.");
+        }
         return problems.Count == 0 ? settings : settings with { Problem = string.Join(" ", problems) };
     }
 

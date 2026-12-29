@@ -19,14 +19,17 @@ public class CheckoutTests
     const string Merchant = "0x8eb07abf793505f38adba6302e021aacd4815dbd";
     const string Ref = "0x1111111111111111111111111111111111111111111111111111111111111111";
 
-    [Fact]
-    public void Links_to_the_pay_page_with_the_invoice()
+    [Theory]
+    [InlineData(false, "/btcpay/plugins/zama/pay/pay.html")]
+    [InlineData(true, "/btcpay/plugins/zama/pay/pay-nym.html")]
+    public void Links_to_the_pay_page_of_the_servers_route_with_the_invoice(bool throughNym, string page)
     {
-        var link = ZamaPaymentLinkExtension.Build("https://shop.test/btcpay", "0x8EB07ABf793505F38Adba6302E021AACd4815dBd", 12.5m, Ref,
+        var settings = ZamaSettings.BscTestnet() with { ThroughNym = throughNym };
+        var link = ZamaPaymentLinkExtension.Build("https://shop.test/btcpay", settings.PayPage, "0x8EB07ABf793505F38Adba6302E021AACd4815dBd", 12.5m, Ref,
             "0x64893fc6404b9ca5c9878b9d23eb9eabad4aadae", "INV1", null);
         Assert.NotNull(link);
         var url = new Uri(link);
-        Assert.Equal("/btcpay/plugins/zama/pay/pay.html", url.AbsolutePath);
+        Assert.Equal(page, url.AbsolutePath);
         var query = QueryHelpers.ParseQuery(url.Query).ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
         Assert.Equal("0x8EB07ABf793505F38Adba6302E021AACd4815dBd", query["merchant"]);
         Assert.Equal("12.5", query["amount"]);
@@ -39,11 +42,11 @@ public class CheckoutTests
     [Fact]
     public void Shortens_the_label_and_links_nothing_when_nothing_is_due()
     {
-        var link = ZamaPaymentLinkExtension.Build("https://shop.test", Merchant, 0.000001m, Ref, Merchant, "INV1", "  " + new string('x', 200) + " ");
+        var link = ZamaPaymentLinkExtension.Build("https://shop.test", "pay.html", Merchant, 0.000001m, Ref, Merchant, "INV1", "  " + new string('x', 200) + " ");
         var query = QueryHelpers.ParseQuery(new Uri(link!).Query).ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
         Assert.Equal(new string('x', ZamaPaymentLinkExtension.MaxLabel), query["label"]);
         Assert.Equal("0.000001", query["amount"]);
-        Assert.Null(ZamaPaymentLinkExtension.Build("https://shop.test", Merchant, 0m, Ref, Merchant, "INV1", null));
+        Assert.Null(ZamaPaymentLinkExtension.Build("https://shop.test", "pay.html", Merchant, 0m, Ref, Merchant, "INV1", null));
     }
 
     static ZamaPaymentMethodHandler Handler(string expiry, ZamaWatch watch)
@@ -106,14 +109,12 @@ public class CheckoutTests
     [Fact]
     public void Embeds_the_pages_and_every_file_they_load()
     {
-        Assert.Contains("pay.html", UIZamaPayController.Files.Keys);
-        Assert.Contains("merchant.html", UIZamaPayController.Files.Keys);
-        Assert.DoesNotContain("index.html", UIZamaPayController.Files.Keys);
+        string[] pages = ["merchant-nym.html", "merchant.html", "nym-tunnel.html", "pay-nym.html", "pay.html"];
+        Assert.Equal(pages, UIZamaPayController.Files.Keys.Where(name => name.EndsWith(".html", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         Assert.Contains(UIZamaPayController.Files.Keys, name => name.StartsWith("assets/encrypt.worker-", StringComparison.Ordinal));
-        foreach (var page in new[] { "pay.html", "merchant.html" })
+        foreach (var page in pages)
         {
-            using var stream = typeof(UIZamaPayController).Assembly.GetManifestResourceStream(UIZamaPayController.Files[page])!;
-            var html = new StreamReader(stream).ReadToEnd();
+            var html = Html(page);
             var loaded = Regex.Matches(html, """(?:src|href)="\./([^"]+)""").Select(m => m.Groups[1].Value).ToList();
             Assert.NotEmpty(loaded);
             Assert.All(loaded, file => Assert.Contains(file, UIZamaPayController.Files.Keys));
@@ -128,15 +129,48 @@ public class CheckoutTests
     [InlineData("assets/thing.bin", "application/octet-stream")]
     public void Serves_each_file_as_what_it_is(string path, string type) => Assert.Equal(type, UIZamaPayController.ContentType(path));
 
-    [Fact]
-    public void Lets_the_pages_run_Zamas_SDK_and_nothing_else()
+    static string Html(string page)
     {
-        var policy = UIZamaPayController.ContentSecurityPolicy;
-        Assert.Contains("script-src 'self' 'wasm-unsafe-eval' blob:", policy);
-        Assert.Contains("frame-ancestors 'none'", policy);
+        using var reader = new StreamReader(typeof(UIZamaPayController).Assembly.GetManifestResourceStream(UIZamaPayController.Files[page])!);
+        return reader.ReadToEnd();
+    }
+
+    [Theory]
+    [InlineData(UIZamaPayController.DirectPolicy, "frame-ancestors 'none'")]
+    [InlineData(UIZamaPayController.NymPolicy, "frame-ancestors 'none'")]
+    [InlineData(UIZamaPayController.TunnelPolicy, "frame-ancestors 'self'")]
+    public void Lets_the_pages_run_their_WebAssembly_and_no_script_from_elsewhere(string policy, string framing)
+    {
+        Assert.Contains("script-src 'self' 'wasm-unsafe-eval' blob:;", policy);
+        Assert.Contains(framing, policy);
         Assert.DoesNotContain("unsafe-inline", policy);
         Assert.DoesNotContain("'unsafe-eval'", policy);
     }
+
+    [Fact]
+    public void Lets_the_pages_of_the_mixnet_reach_nobody_but_this_server_and_their_tunnel_nobody_but_Nym()
+    {
+        Assert.Equal("'self' data: blob:", Directive(UIZamaPayController.NymPolicy, "connect-src"));
+        // A worker from a file would come with that file's own policy; one from a blob: URL is bound by the page's.
+        Assert.Equal("blob:", Directive(UIZamaPayController.NymPolicy, "worker-src"));
+        Assert.Equal("wss: https://validator.nymtech.net", Directive(UIZamaPayController.TunnelPolicy, "connect-src"));
+        Assert.Equal("blob:", Directive(UIZamaPayController.TunnelPolicy, "worker-src"));
+
+        // The pages carry the same limits themselves, for a server that sends no policy, and nothing they load weakens them.
+        foreach (var (page, policy) in new[]
+                 {
+                     ("pay-nym.html", UIZamaPayController.NymPolicy), ("merchant-nym.html", UIZamaPayController.NymPolicy), ("nym-tunnel.html", UIZamaPayController.TunnelPolicy),
+                 })
+        {
+            var own = Regex.Match(Html(page), """http-equiv="Content-Security-Policy"\s+content="([^"]+)""").Groups[1].Value;
+            foreach (var directive in new[] { "default-src", "script-src", "worker-src", "connect-src", "base-uri", "form-action" })
+                Assert.Equal(Directive(policy, directive), Directive(own, directive));
+        }
+    }
+
+    /// <summary>What a policy allows for one directive.</summary>
+    static string Directive(string policy, string name) =>
+        Assert.Single(policy.Split(';', StringSplitOptions.TrimEntries), part => part.StartsWith(name + " ", StringComparison.Ordinal))[(name.Length + 1)..];
 
     [Fact]
     public void Names_each_payment_by_its_log()

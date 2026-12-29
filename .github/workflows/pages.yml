@@ -1,7 +1,8 @@
 name: Live demo
 
 # Builds the demo store, the pay page and the merchant page (web/) and publishes them on GitHub Pages, where they talk
-# to BNB Smart Chain testnet straight from the visitor's browser. The build reads the checkout contract's address from
+# to BNB Smart Chain testnet from the visitor's browser, directly or through Nym's mixnet (the pages share the helper's
+# tunnel code, helper/src/nym/). The build reads the checkout contract's address from
 # contracts/ignition/deployments/chain-97. The site also carries the demo video's page (video/page/) at video/, with the
 # video, its poster and its chapters taken from the latest successful "Demo video" run started from the Actions page on
 # main (never a pull request's run), so the video never enters web/ (the plugin embeds web/dist). Such a recording
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "helper/src/nym/**"
       - "video/page/**"
       - "contracts/ignition/deployments/**"
       - ".github/workflows/pages.yml"

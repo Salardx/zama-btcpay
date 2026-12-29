@@ -64,7 +64,8 @@ class WalletError extends Error {
  */
 export function createTestWallet({ rpcUrl, keys, log }) {
   const transport = http(rpcUrl, { retryCount: 3, timeout: 30_000 });
-  const publicClient = createPublicClient({ chain: bscTestnet, transport });
+  // Two blocks a second: a wallet that asked every few seconds would make a payment look slower than it is.
+  const publicClient = createPublicClient({ chain: bscTestnet, transport, pollingInterval: 500 });
   const walletClient = createWalletClient({ chain: bscTestnet, transport });
   const accounts = new Map(Object.entries(keys).map(([name, key]) => [name, privateKeyToAccount(key)]));
   const nextNonce = new Map();
@@ -78,17 +79,14 @@ export function createTestWallet({ rpcUrl, keys, log }) {
     return found;
   };
 
-  /**
-   * A gas estimate. A public node is a pool of nodes, and the one that answers may not have the block of the
-   * transaction before (an approval, say) yet, so a failed estimate is tried again a few times.
-   */
-  async function estimate(request) {
+  /** Runs `work`, and again two seconds after a failure that `passes` matches, four times in all. */
+  async function patiently(what, passes, work) {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await publicClient.estimateGas(request);
+        return await work();
       } catch (error) {
-        if (attempt === 4) throw error;
-        log(`gas estimate failed (attempt ${attempt}): ${error?.shortMessage ?? error}`);
+        if (attempt === 4 || !passes.test(String(error))) throw error;
+        log(`${what} failed (attempt ${attempt}): ${error?.shortMessage ?? error}`);
         await new Promise((resolve) => setTimeout(resolve, 2_000));
       }
     }
@@ -102,9 +100,11 @@ export function createTestWallet({ rpcUrl, keys, log }) {
       const pending = BigInt(await publicClient.getTransactionCount({ address: from.address, blockTag: 'pending' }));
       const local = nextNonce.get(from.address) ?? 0n;
       const nonce = pending > local ? pending : local;
-      const gas =
-        tx.gas === undefined ? await estimate({ account: from.address, to: tx.to, data, value }) : BigInt(tx.gas);
-      const hash = await walletClient.sendTransaction({
+      // A public node is a pool of nodes: the one that answers may not have the block of the transaction before (an
+      // approval, say) yet, so any failed estimate is tried again.
+      const estimate = () => publicClient.estimateGas({ account: from.address, to: tx.to, data, value });
+      const gas = tx.gas === undefined ? await patiently('the gas estimate', /./, estimate) : BigInt(tx.gas);
+      const request = {
         account: from,
         to: tx.to,
         data,
@@ -113,7 +113,9 @@ export function createTestWallet({ rpcUrl, keys, log }) {
         gasPrice: await publicClient.getGasPrice(),
         gas: (gas * 12n) / 10n,
         nonce: Number(nonce),
-      });
+      };
+      // A busy node has no room for one more transaction for a moment, and says so.
+      const hash = await patiently('sending', /txpool is full/i, () => walletClient.sendTransaction(request));
       nextNonce.set(from.address, nonce + 1n);
       const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000 });
       log(`tx ${hash} from ${from.address} to ${tx.to}: ${receipt.status}, block ${receipt.blockNumber}`);

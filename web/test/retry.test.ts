@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { readUntil } from '../src/retry.ts';
+import { patiently, readUntil } from '../src/retry.ts';
 
 /** A read that returns `answers` in turn, and the delays it was made to wait. */
 function reads(answers: bigint[]) {
@@ -35,5 +35,30 @@ void describe('reading until a confirmed step shows', () => {
     assert.equal(await readUntil(r.read, (usdc) => usdc >= 100n, { tries: 3, sleep: r.sleep }), 0n);
     assert.equal(r.calls(), 3);
     assert.equal(r.waits.length, 2);
+  });
+});
+
+/** Fails `times` times, and then answers with how often it was asked. */
+function failing(times: number, message = 'Rate limit exceeded') {
+  let calls = 0;
+  return () => (++calls <= times ? Promise.reject(new Error(message)) : Promise.resolve(calls));
+}
+
+void describe('patiently', () => {
+  void it('asks again after each pause', async () => {
+    assert.equal(await patiently(failing(2), { pausesMs: [0, 0] }), 3);
+  });
+
+  void it('passes on the last failure', async () => {
+    const ask = failing(3);
+    await assert.rejects(patiently(ask, { pausesMs: [0, 0] }), /Rate limit/);
+    assert.equal(await ask(), 4);
+  });
+
+  void it('does not ask again after a failure for good', async () => {
+    const ask = failing(1, 'pruned');
+    const isFinal = (error: unknown) => (error as Error).message === 'pruned';
+    await assert.rejects(patiently(ask, { isFinal, pausesMs: [0] }), /pruned/);
+    assert.equal(await ask(), 2);
   });
 });

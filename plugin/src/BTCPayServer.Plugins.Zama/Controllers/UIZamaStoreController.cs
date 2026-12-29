@@ -33,6 +33,8 @@ public sealed class ZamaStoreViewModel : ZamaStoreInput
     /// <summary>The merchant page, set to delegate from the store's address to the helper's key; null until both are known.</summary>
     public string? DelegateLink { get; init; }
     public ZamaListenerStatus? Listener { get; init; }
+    /// <summary>The helper's tunnel through Nym's mixnet; null without that route, or while the helper does not answer.</summary>
+    public NymTunnel? Tunnel { get; init; }
 }
 
 /// <summary>
@@ -58,7 +60,7 @@ public sealed class UIZamaStoreController(
         var store = HttpContext.GetStoreData();
         var config = store.GetPaymentMethodConfig<ZamaPaymentMethodConfig>(Pmi, handlers);
         var cancellationToken = HttpContext.RequestAborted;
-        var (helper, helperProblem) = await delegations.GetHelperAsync(cancellationToken);
+        var (helper, helperProblem) = await delegations.GetHelperAsync(cancellationToken, fresh: settings.ThroughNym);
         DelegationState? delegation = null;
         string? delegateLink = null;
         if (EvmFormat.TryNormalizeAddress(config?.MerchantAddress, out var merchant))
@@ -66,7 +68,7 @@ public sealed class UIZamaStoreController(
             // The page is where a merchant comes back to after delegating: it reads the chain anew.
             delegation = await delegations.CheckAsync(merchant, cancellationToken, fresh: true);
             if (helper is not null)
-                delegateLink = Url.Content($"~/{ZamaSettings.PagesPath}/merchant.html") + QueryString.Create(new Dictionary<string, string?>
+                delegateLink = Url.Content($"~/{ZamaSettings.PagesPath}/{settings.MerchantPage}") + QueryString.Create(new Dictionary<string, string?>
                 {
                     ["merchant"] = EvmFormat.ToChecksumAddress(merchant),
                     ["delegate"] = EvmFormat.ToChecksumAddress(helper.Delegate),
@@ -83,6 +85,7 @@ public sealed class UIZamaStoreController(
             Delegation = delegation,
             DelegateLink = delegateLink,
             Listener = status.Current,
+            Tunnel = helper?.Tunnel,
         });
     }
 

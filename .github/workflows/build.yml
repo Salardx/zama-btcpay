@@ -1,10 +1,10 @@
 name: Build and test
 
-# The ConfidentialCheckout contract on Zama's mock, the decryption helper, the web pages, the video recorder's checks,
-# and the BTCPay Server plugin. The plugin's host test runs BTCPay Server inside the runner against a PostgreSQL service
-# container, a fake BNB Smart Chain node and a fake helper. The pack job builds the plugin's .btcpay package and keeps
-# it as an artifact. Nothing here touches a real chain or holds a key; the demo video, which does, has its own workflow
-# (video.yml).
+# The ConfidentialCheckout contract on Zama's mock, the decryption helper, the web pages, the checks of the video
+# recorder and of the routing measurement, and the BTCPay Server plugin. The plugin's host test runs BTCPay Server
+# inside the runner against a PostgreSQL service container, a fake BNB Smart Chain node and a fake helper. The pack job
+# builds the plugin's .btcpay package and keeps it as an artifact. Nothing here touches a real chain or holds a key;
+# the demo video and the routing report, which do, have their own workflows (video.yml and routing.yml).
 
 on:
   push:
@@ -54,7 +54,7 @@ jobs:
         if: matrix.project == 'helper'
         run: docker build --tag zama-btcpay-helper .
 
-  # The video recorder's own checks; recording itself is video.yml's, on demand.
+  # The checks of the video recorder and of the routing measurement; video.yml and routing.yml run them, on demand.
   recorder:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -74,6 +74,12 @@ jobs:
         run: |
           for file in *.mjs; do node --check "$file"; done
           node ../web/node_modules/prettier/bin/prettier.cjs --check .
+          node --test
+      - name: The same for the routing measurement
+        working-directory: routing
+        run: |
+          for file in *.mjs; do node --check "$file"; done
+          node ../web/node_modules/prettier/bin/prettier.cjs --config ../video/prettier.config.js --check .
           node --test
 
   plugin:

@@ -1,0 +1,90 @@
+name: Nym routing report
+
+# Measures what ROUTING.md reports: the store's pages in Chrome, the decryption helper and the wallet node, with real
+# payments on BNB Smart Chain testnet, first on the direct route, which is the control, then through Nym's mixnet, while
+# tshark listens to the whole runner. The run's summary shows the report, and a check that does not pass fails the run.
+#
+# On demand only: every run spends a little tBNB, and a bad day of the mixnet says nothing about a commit. It holds one
+# key, the customer's (the EVM_DEMO_PAYER_KEY secret, a BNB Smart Chain testnet key holding at least 0.003 tBNB, testnet
+# money only); the store's and the helper's are made for the run and dropped with it. The results, a screenshot of the
+# pay page on each route and ROUTING.md with the new section are kept as the artifact routing-report.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Payments on each route
+        required: false
+        default: "3"
+      hold:
+        description: Minutes that the helper is asked every 20 seconds at the end
+        required: false
+        default: "10"
+
+permissions:
+  contents: read
+
+# The demo video pays from the same account: one of them at a time.
+concurrency:
+  group: demo-payer
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # Named, so that a pipe fails when any part of it does.
+    shell: bash
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the helper and the browser's driver, build the pages
+        run: |
+          (cd helper && npm ci)
+          (cd video && npm ci)
+          (cd web && npm ci && npm run build)
+      - name: Install tshark
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tshark
+      - name: Check the scripts (syntax and tests)
+        working-directory: routing
+        run: |
+          for file in *.mjs; do node --check "$file"; done
+          node --test
+      # A step that runs out of time fails, and those below still run; a job that does is cancelled whole.
+      - name: Measure the direct route
+        working-directory: routing
+        timeout-minutes: 20
+        env:
+          PAYER_KEY: ${{ secrets.EVM_DEMO_PAYER_KEY }}
+          ROUNDS: ${{ inputs.rounds }}
+        run: node measure.mjs --route=direct --rounds="$ROUNDS" --capture
+      - name: Measure the route through Nym
+        working-directory: routing
+        timeout-minutes: 55
+        env:
+          PAYER_KEY: ${{ secrets.EVM_DEMO_PAYER_KEY }}
+          ROUNDS: ${{ inputs.rounds }}
+          HOLD: ${{ inputs.hold }}
+        run: node measure.mjs --route=nym --rounds="$ROUNDS" --hold="$HOLD" --capture
+      - name: Report
+        if: ${{ !cancelled() && hashFiles('routing/out/direct.json') != '' && hashFiles('routing/out/nym.json') != '' }}
+        working-directory: routing
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node report.mjs out/direct.json out/nym.json --into=../ROUTING.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: routing-report
+          path: |
+            routing/out/
+            ROUTING.md

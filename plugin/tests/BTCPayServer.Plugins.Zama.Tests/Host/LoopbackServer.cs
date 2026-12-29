@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace BTCPayServer.Plugins.Zama.Tests.Host;
 
-/// <summary>An HTTP server on a free loopback port that answers JSON, one request at a time: the base of the host test's fakes.</summary>
+/// <summary>An HTTP server on a free loopback port that answers JSON, one request at a time: the base of the tests' fakes.</summary>
 internal abstract class LoopbackServer : IAsyncDisposable
 {
     readonly HttpListener listener = new();
@@ -28,6 +28,9 @@ internal abstract class LoopbackServer : IAsyncDisposable
 
     /// <summary>The status and JSON body that answer <paramref name="request"/>, whose body is <paramref name="body"/>.</summary>
     protected abstract (int Status, string Json) Answer(HttpListenerRequest request, string body);
+
+    /// <summary>Where <paramref name="request"/> is redirected to, or null.</summary>
+    protected virtual string? Location(HttpListenerRequest request) => null;
 
     async Task Run()
     {
@@ -58,6 +61,8 @@ internal abstract class LoopbackServer : IAsyncDisposable
                 }
                 var bytes = Encoding.UTF8.GetBytes(reply.Json);
                 context.Response.StatusCode = reply.Status;
+                if (Location(context.Request) is { } location)
+                    context.Response.Redirect(location);
                 context.Response.ContentType = "application/json";
                 await context.Response.OutputStream.WriteAsync(bytes);
             }

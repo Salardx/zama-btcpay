@@ -31,14 +31,15 @@ public sealed class ZamaPaymentLinkExtension(ZamaSettings settings, ZamaPaymentM
             return null;
         var request = urlHelper.ActionContext.HttpContext.Request;
         var root = $"{request.Scheme}://{request.Host.ToUriComponent()}{request.PathBase.ToUriComponent()}";
-        return Build(root, prompt.Destination, prompt.Calculate().Due, reference, settings.Checkout, invoice.Id, invoice.Metadata.ItemDesc);
+        return Build(root, settings.PayPage, prompt.Destination, prompt.Calculate().Due, reference, settings.Checkout, invoice.Id, invoice.Metadata.ItemDesc);
     }
 
     /// <summary>
-    /// The pay page's address under <paramref name="root"/> (scheme, host and BTCPay's base path), or null when nothing
-    /// is due: a paid invoice, or a top-up invoice, which names no amount the page could encrypt.
+    /// The address of the pay page, one of the plugin's <paramref name="page"/>s, under <paramref name="root"/> (scheme,
+    /// host and BTCPay's base path), or null when nothing is due: a paid invoice, or a top-up invoice, which names no
+    /// amount the page could encrypt.
     /// </summary>
-    internal static string? Build(string root, string merchant, decimal due, string reference, string checkout, string invoiceId, string? itemDescription)
+    internal static string? Build(string root, string page, string merchant, decimal due, string reference, string checkout, string invoiceId, string? itemDescription)
     {
         if (due <= 0)
             return null;
@@ -55,7 +56,7 @@ public sealed class ZamaPaymentLinkExtension(ZamaSettings settings, ZamaPaymentM
             ["label"] = label,
             ["return"] = $"{root}/i/{Uri.EscapeDataString(invoiceId)}",
         });
-        return $"{root}/{ZamaSettings.PagesPath}/pay.html{query.ToUriComponent()}";
+        return $"{root}/{ZamaSettings.PagesPath}/{page}{query.ToUriComponent()}";
     }
 }
 

@@ -5,12 +5,14 @@ import { after, before, describe, it } from 'node:test';
 import type { Hex } from 'viem';
 
 import { DecryptFailure, type DecryptRequest, type Decryptor, type FailureKind } from '../src/decryptor.ts';
+import type { Route, RouteStatus } from '../src/route.ts';
 import { createHelperServer, MAX_HANDLES } from '../src/server.ts';
 
 const TOKEN = 'a-shared-secret-that-is-long-enough-1234';
 const DELEGATE = '0x1111111111111111111111111111111111111111';
 const MERCHANT = '0x8eb07abf793505f38adba6302e021aacd4815dbd';
 const TOKEN_CONTRACT = '0xbd875fbc6048461f703691793049da082cef9e78';
+const NODE = 'https://node.example/key-in-the-path';
 const HANDLE_A = `0x${'aa'.repeat(32)}` as const;
 const HANDLE_B = `0x${'BB'.repeat(32)}` as const;
 
@@ -31,10 +33,46 @@ class FakeDecryptor implements Decryptor {
   }
 }
 
+/** A way out whose far end is this test. */
+class FakeRoute implements Route {
+  name: 'direct' | 'nym' = 'nym';
+  readonly requests: { url: string; method: string; type: string | null; body: string }[] = [];
+  answer: () => Response = () => new Response('{"jsonrpc":"2.0","id":1,"result":"0x61"}');
+
+  readonly fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const { url, method, headers } = request;
+    this.requests.push({ url, method, type: headers.get('content-type'), body: await request.text() });
+    return this.answer();
+  };
+
+  status(): RouteStatus {
+    if (this.name === 'direct') return { name: 'direct' };
+    return {
+      name: 'nym',
+      state: 'ready',
+      since: '2026-12-29T00:00:00.000Z',
+      exit: '203.0.113.7',
+      tunnels: 1,
+      answered: 0,
+      unanswered: 0,
+      connections: [],
+      refused: [],
+      lastProblem: null,
+    };
+  }
+
+  close() {
+    // Nothing to release.
+  }
+}
+
 void describe('helper HTTP API', () => {
   const decryptor = new FakeDecryptor();
+  const route = new FakeRoute();
   const logLines: string[] = [];
-  const server = createHelperServer(decryptor, TOKEN, (line) => logLines.push(line));
+  const log = (line: string) => logLines.push(line);
+  const server = createHelperServer({ decryptor, route, nodeUrl: NODE, token: TOKEN, log });
   let base = '';
 
   before(async () => {
@@ -66,7 +104,76 @@ void describe('helper HTTP API', () => {
     assert.equal((await fetch(`${base}/v1/info`, { headers: { authorization: 'Bearer wrong' } })).status, 401);
     const response = await fetch(`${base}/v1/info`, { headers: auth });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { delegate: DELEGATE, chainId: 97 });
+    assert.deepEqual(await response.json(), { delegate: DELEGATE, chainId: 97, route: route.status() });
+  });
+
+  async function rpc(body: unknown, headers: Record<string, string> = auth) {
+    const init = { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) };
+    const response = await fetch(`${base}/v1/rpc`, init);
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  }
+
+  void it("passes the plugin's reads on to the chain's node, and the answer back as it came", async () => {
+    const read = { jsonrpc: '2.0', id: 7, method: 'eth_getLogs', params: [{ fromBlock: '0x1' }] };
+    const { status, body } = await rpc(read);
+    assert.equal(status, 200);
+    assert.deepEqual(body, { jsonrpc: '2.0', id: 1, result: '0x61' });
+    assert.deepEqual(route.requests.at(-1), {
+      url: NODE,
+      method: 'POST',
+      type: 'application/json',
+      body: JSON.stringify(read),
+    });
+  });
+
+  void it('sends the node what it has checked, not the text it was given', async () => {
+    const twice = '"method":"eth_sendRawTransaction","METHOD":"eth_sendRawTransaction","method":"eth_chainId"';
+    assert.equal((await rpc(`{"id":7,${twice},"params":[],"more":1}`)).status, 200);
+    assert.equal(route.requests.at(-1)?.body, '{"jsonrpc":"2.0","id":7,"method":"eth_chainId","params":[]}');
+  });
+
+  void it('passes on nothing but those reads, and only for callers with the secret', async () => {
+    const before = route.requests.length;
+    assert.equal((await rpc({ method: 'eth_chainId' }, {})).status, 401);
+    assert.equal((await rpc({ method: 'eth_sendRawTransaction', params: ['0x'] })).status, 403);
+    assert.equal((await rpc([{ method: 'eth_chainId' }])).status, 403);
+    assert.equal((await rpc('nonsense')).status, 400);
+    assert.equal(route.requests.length, before);
+  });
+
+  void it("says so when the node refuses or nothing comes back, without the node's address", async () => {
+    route.answer = () => new Response('slow down', { status: 429 });
+    const refused = await rpc({ method: 'eth_chainId' });
+    route.answer = () => {
+      throw new TypeError('No answer through Nym: no tunnel stands');
+    };
+    const silent = await rpc({ method: 'eth_chainId' });
+    route.answer = new FakeRoute().answer;
+    assert.deepEqual(refused, {
+      status: 502,
+      body: { error: 'upstream_failed', message: "The chain's node answered with HTTP 429." },
+    });
+    assert.deepEqual(silent, {
+      status: 502,
+      body: { error: 'upstream_failed', message: 'No answer through Nym: no tunnel stands' },
+    });
+  });
+
+  void it('serves a caller that asks for Nym only while that is its route', async () => {
+    const asksForNym = { ...auth, 'helper-route': 'nym' };
+    const good = { delegator: MERCHANT, contract: TOKEN_CONTRACT, handles: [HANDLE_A] };
+    assert.equal((await decrypt(good, asksForNym)).status, 200);
+    route.name = 'direct';
+    const [decryptions, reads] = [decryptor.requests.length, route.requests.length];
+    for (const reply of [await decrypt(good, asksForNym), await rpc({ method: 'eth_chainId' })]) {
+      assert.equal(reply.status, 409);
+      assert.equal(reply.body.error, 'wrong_route');
+    }
+    assert.equal((await fetch(`${base}/v1/info`, { headers: asksForNym })).status, 409);
+    assert.equal(decryptor.requests.length, decryptions);
+    assert.equal(route.requests.length, reads);
+    assert.equal((await decrypt(good)).status, 200);
+    route.name = 'nym';
   });
 
   void it('decrypts for a delegator, with checksummed addresses and each handle once', async () => {
@@ -142,7 +249,8 @@ void describe('helper HTTP API', () => {
   void it('logs no amount, handle or secret', () => {
     assert.ok(logLines.length > 0);
     const all = logLines.join('\n');
-    for (const secret of ['4000000', HANDLE_A, TOKEN, MERCHANT]) assert.ok(!all.includes(secret), secret);
+    for (const secret of ['4000000', HANDLE_A, TOKEN, MERCHANT, NODE]) assert.ok(!all.includes(secret), secret);
     assert.ok(logLines.some((line) => line.startsWith('POST /v1/decrypt 200') && line.endsWith('handles=2')));
+    assert.ok(logLines.some((line) => line.startsWith('POST /v1/rpc 200') && line.endsWith('eth_getLogs')));
   });
 });

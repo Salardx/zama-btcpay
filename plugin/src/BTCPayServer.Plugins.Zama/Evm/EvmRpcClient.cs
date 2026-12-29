@@ -7,6 +7,12 @@ namespace BTCPayServer.Plugins.Zama.Evm;
 public sealed class RpcException(string message, int? code = null, Exception? inner = null) : Exception(message, inner)
 {
     public int? Code { get; } = code;
+
+    /// <summary>
+    /// "Pruned history unavailable": the node has dropped the receipts of a block it would have to look into. It still
+    /// answers for the blocks whose header alone shows that they hold nothing of what was asked for.
+    /// </summary>
+    public bool ReceiptsDropped => Code == 4444;
 }
 
 /// <summary>One log as <c>eth_getLogs</c> returns it.</summary>
@@ -14,9 +20,10 @@ public sealed record RpcLog(string Address, string[] Topics, string Data, long B
 
 /// <summary>
 /// The JSON-RPC calls the plugin makes: the chain's id, the newest block, a block's time, logs and read-only calls.
-/// Nothing it sends can move funds, and it holds no key.
+/// Nothing it sends can move funds, and it holds no key. They go to a node, or, with <c>viaHelper</c>, to the helper,
+/// which takes them to its node through Nym's mixnet.
 /// </summary>
-public sealed class EvmRpcClient(HttpClient http, Uri endpoint)
+public sealed class EvmRpcClient(HttpClient http, Uri endpoint, bool viaHelper = false)
 {
     long nextId;
 
@@ -104,6 +111,18 @@ public sealed class EvmRpcClient(HttpClient http, Uri endpoint)
         }
     }
 
+    /// <summary>What an answer that is no success says. The helper names its reason; a node's own words are not passed on.</summary>
+    async Task<string> RefusalAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var status = $"HTTP {(int)response.StatusCode}";
+        if (!viaHelper)
+            return $"the node answered {status}.";
+        var body = await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken);
+        return body?["message"] is JsonValue text && text.TryGetValue<string>(out var reason)
+            ? $"the helper answered {status}: {reason}"
+            : $"the helper answered {status}.";
+    }
+
     async Task<JsonNode?> CallAsync(string method, JsonArray parameters, CancellationToken cancellationToken)
     {
         var request = new JsonObject
@@ -120,7 +139,7 @@ public sealed class EvmRpcClient(HttpClient http, Uri endpoint)
             using var content = JsonContent.Create(request);
             using var response = await http.PostAsync(endpoint, content, cancellationToken);
             if (!response.IsSuccessStatusCode)
-                throw new RpcException($"{method}: the node answered HTTP {(int)response.StatusCode}.");
+                throw new RpcException($"{method}: {await RefusalAsync(response, cancellationToken)}");
             body = await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken);
         }
         // A TaskCanceledException that the caller did not ask for is HttpClient's timeout. InvalidOperationException:

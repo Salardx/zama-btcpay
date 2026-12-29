@@ -1,0 +1,126 @@
+// No import of ui.ts here: with it comes the client for the chain, which must not start before the route is set.
+import type { NymStatus } from '../../helper/src/nym/route.ts';
+
+const WALLET_NODE = 'https://github.com/Salardx/zama-btcpay/blob/main/ROUTING.md#the-wallet-node';
+/** What each page asks through the mixnet. */
+const FLOWS = {
+  pay: [
+    "balances, approvals, receipts and this invoice's payments, from BNB Smart Chain's node",
+    "the encrypted amount with its proof, and decryption, with Zama's relayer",
+    "the check of Zama's key, on Ethereum's test network",
+  ],
+  merchant: [
+    "payments and the store's delegation, from BNB Smart Chain's node",
+    'old payments that it has dropped, from a second node',
+    "decryption, with Zama's relayer",
+  ],
+};
+/** And every tunnel. */
+const SETUP = "the lookups of these names, and an echo service, which tells the exit's address";
+const DIRECT = [
+  "this page and its files, from the store's own server",
+  "Nym's directory and entry gateway, where the mixnet begins",
+  'your wallet, which sends what it has signed by way of the node in its own settings',
+  'links to the block explorer, if you follow one',
+];
+
+export type RoutedPage = keyof typeof FLOWS;
+
+/** The route card of a page that asks the chain's node and the relayer directly. */
+export function showDirectRoute(): void {
+  card('direct').replaceChildren(
+    "Direct route: BNB Smart Chain's node and Zama's relayer see this device's network address. ",
+    otherPage("Hide it with Nym's mixnet"),
+  );
+}
+
+/** The route card of a page that goes through Nym's mixnet, as the route is now. */
+export function showNymRoute(page: RoutedPage, { state, exit, tunnels, lastProblem, refused }: NymStatus): void {
+  const lines: (Node | string)[] = [];
+  if (state === 'ready') {
+    const seen = exit === null ? 'the exit of the mixnet' : `the exit ${exit}`;
+    lines.push(
+      `This page goes through Nym's mixnet: BNB Smart Chain's node and Zama's relayer see ${seen}, not this device. `,
+      'Your wallet has a connection of its own for what it sends.',
+    );
+  } else {
+    lines.push(
+      tunnels > 1 && lastProblem !== null
+        ? `That tunnel gave out (${lastProblem}). Setting up another through Nym's mixnet…`
+        : "Setting up a tunnel through Nym's mixnet, about half a minute… Connect your wallet meanwhile.",
+    );
+  }
+  if (refused.length > 0) {
+    lines.push(paragraph(`Refused by this browser, since it would have gone around the mixnet: ${refused.join(', ')}`));
+  }
+  const shown = card(state === 'ready' ? 'ready' : 'starting');
+  // Only what changes is announced, and the list stays open once opened.
+  let status = shown.querySelector('.status');
+  if (status === null) {
+    status = document.createElement('div');
+    status.className = 'status';
+    status.setAttribute('role', 'status');
+    shown.replaceChildren(status, flows(page), otherPage('Leave the mixnet: open this page on the direct route'));
+  }
+  status.replaceChildren(...lines);
+}
+
+function card(state: string): HTMLElement {
+  const element = document.getElementById('route');
+  if (element === null) throw new Error('#route is missing from the page.');
+  element.dataset.state = state;
+  return element;
+}
+
+function paragraph(text: string): HTMLParagraphElement {
+  const p = document.createElement('p');
+  p.className = 'error';
+  p.textContent = text;
+  return p;
+}
+
+/** What goes which way, for whoever wants to know. */
+function flows(page: RoutedPage): HTMLDetailsElement {
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'What goes through the mixnet, and what does not';
+  details.append(summary);
+  for (const [title, items] of [
+    ['Through the mixnet', [...FLOWS[page], SETUP]],
+    ['Direct', DIRECT],
+  ] as const) {
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    const list = document.createElement('ul');
+    for (const item of items) {
+      const li = document.createElement('li');
+      li.textContent = item;
+      list.append(li);
+    }
+    details.append(heading, list);
+  }
+  const node = document.createElement('a');
+  node.href = WALLET_NODE;
+  node.textContent = 'the wallet node';
+  node.target = '_blank';
+  node.rel = 'noopener noreferrer';
+  const note = document.createElement('p');
+  note.append('A wallet can go through the mixnet as well, by way of a small program on the same machine: ', node, '.');
+  details.append(note);
+  return details;
+}
+
+/** This page on the other route, for the same invoice or merchant. */
+function otherPage(text: string): HTMLAnchorElement {
+  const a = document.createElement('a');
+  a.href = routedHref(location.href);
+  a.textContent = text;
+  return a;
+}
+
+/** pay.html or merchant.html for pay-nym.html or merchant-nym.html, and the other way round; the rest stays as it is. */
+export function routedHref(href: string): string {
+  const url = new URL(href);
+  url.pathname = url.pathname.replace(/(-nym)?\.html$/, (_, nym: string | undefined) => (nym ? '.html' : '-nym.html'));
+  return url.href;
+}

@@ -1,7 +1,7 @@
 import eslint from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
-const typescriptFiles = ['src/**/*.ts', 'test/**/*.ts', 'vite.config.ts'];
+const typescriptFiles = ['src/**/*.ts', 'scripts/**/*.ts', 'test/**/*.ts', 'vite.config.ts'];
 
 export default [
   { ignores: ['.cache/**', 'dist/**', 'node_modules/**', '**/*.js'] },

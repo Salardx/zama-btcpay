@@ -65,6 +65,37 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Asks_everything_by_way_of_the_helper_on_the_route_through_Nym()
+    {
+        var direct = Read(ChainName.Testnet, ("ZAMA_ROUTE", "direct"));
+        Assert.Null(direct.Problem);
+        Assert.False(direct.ThroughNym);
+        Assert.Equal(("pay.html", "merchant.html", "bsc-testnet-rpc.publicnode.com"), (direct.PayPage, direct.MerchantPage, direct.NodeName));
+
+        var nym = Read(ChainName.Testnet, ("ZAMA_ROUTE", "nym"), ("ZAMA_HELPER_URL", "http://helper:8790/zama"), ("ZAMA_HELPER_TOKEN", "secret"));
+        Assert.Null(nym.Problem);
+        Assert.True(nym.ThroughNym);
+        Assert.Equal(new Uri("http://helper:8790/zama/v1/rpc"), nym.RpcUri);
+        Assert.Equal(("pay-nym.html", "merchant-nym.html"), (nym.PayPage, nym.MerchantPage));
+        Assert.Contains("Nym", nym.NodeName);
+    }
+
+    [Theory]
+    [InlineData("ZAMA_JSONRPC_URI", "https://node.example/rpc", "HELPER_RPC_URL")]
+    [InlineData("ZAMA_HELPER_TOKEN", " ", "ZAMA_HELPER_TOKEN")]
+    [InlineData("ZAMA_ROUTE", "Nym", "ZAMA_ROUTE must be direct or nym")]
+    [InlineData("ZAMA_ROUTE", "mixnet", "ZAMA_ROUTE must be direct or nym")]
+    public void Never_falls_back_to_the_direct_route(string key, string value, string named)
+    {
+        var keys = new Dictionary<string, string> { ["ZAMA_ROUTE"] = "nym", ["ZAMA_HELPER_TOKEN"] = "secret", [key] = value };
+        var settings = Read(ChainName.Testnet, keys.Select(pair => (pair.Key, pair.Value)).ToArray());
+        Assert.Contains(named, settings.Problem);
+        // Whatever still uses the settings asks the helper, not a node.
+        Assert.True(settings.ThroughNym);
+        Assert.Equal(new Uri("http://127.0.0.1:8790/v1/rpc"), settings.RpcUri);
+    }
+
+    [Fact]
     public void Links_to_the_explorer()
     {
         var settings = ZamaSettings.BscTestnet();

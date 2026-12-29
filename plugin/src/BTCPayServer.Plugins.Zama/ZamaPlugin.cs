@@ -1,3 +1,5 @@
+using System.Net.Http.Headers;
+using System.Net.Sockets;
 using BTCPayServer.Abstractions.Contracts;
 using BTCPayServer.Abstractions.Models;
 using BTCPayServer.Abstractions.Services;
@@ -45,9 +47,10 @@ public sealed class ZamaPlugin : BaseBTCPayServerPlugin
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<ZamaWatch>();
         services.AddSingleton<ZamaStatus>();
-        services.AddSingleton(new EvmRpcClient(NewHttpClient(TimeSpan.FromSeconds(20)), settings.RpcUri));
+        // Through Nym a request may have to wait for a tunnel first: the helper gives each two minutes.
+        services.AddSingleton(new EvmRpcClient(NewHttpClient(TimeSpan.FromSeconds(settings.ThroughNym ? 130 : 20), settings), settings.RpcUri, viaHelper: settings.ThroughNym));
         // A decryption waits for Zama's relayer, and a fresh delegation for the gateway: up to about a minute.
-        services.AddSingleton(new HelperClient(NewHttpClient(TimeSpan.FromSeconds(90)), settings));
+        services.AddSingleton(new HelperClient(NewHttpClient(TimeSpan.FromSeconds(settings.ThroughNym ? 180 : 90), settings), settings));
         services.AddSingleton<DelegationChecker>();
 
         services.AddSingleton<ZamaPaymentMethodHandler>();
@@ -75,9 +78,41 @@ public sealed class ZamaPlugin : BaseBTCPayServerPlugin
         base.Execute(services);
     }
 
-    /// <summary>A client for a long-lived service: its connections are renewed every few minutes, so DNS changes reach it.</summary>
-    static HttpClient NewHttpClient(TimeSpan timeout) =>
-        new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = timeout };
+    /// <summary>
+    /// A client for a long-lived service: its connections are renewed every few minutes, so DNS changes reach it. With the
+    /// route through Nym it connects to the helper and to nothing else: a node's address that slipped in, a redirect or a
+    /// proxy ends in an error, not in a request around the mixnet. It also asks the helper to refuse unless its own route
+    /// is Nym.
+    /// </summary>
+    internal static HttpClient NewHttpClient(TimeSpan timeout, ZamaSettings settings)
+    {
+        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
+        var client = new HttpClient(handler) { Timeout = timeout };
+        if (!settings.ThroughNym)
+            return client;
+        handler.AllowAutoRedirect = false;
+        handler.UseProxy = false;
+        handler.ConnectCallback = async (context, cancellationToken) =>
+        {
+            var to = context.DnsEndPoint;
+            if (settings.HelperUri is not { } helper || to.Port != helper.Port || !string.Equals(to.Host, helper.IdnHost, StringComparison.OrdinalIgnoreCase))
+                throw new HttpRequestException($"Refused a direct connection to {to.Host}:{to.Port}: with ZAMA_ROUTE=nym everything goes through the helper.");
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(to, cancellationToken);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        };
+        client.DefaultRequestHeaders.Add("Helper-Route", "nym");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.HelperToken);
+        return client;
+    }
 
     /// <summary>The checkout's icon for cUSDC, as a data URI.</summary>
     internal static string Icon()

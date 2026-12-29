@@ -31,26 +31,27 @@ public sealed class DelegationChecker(ZamaSettings settings, HelperClient helper
     sealed record KeptInfo(DateTimeOffset At, HelperInfo Info);
 
     /// <summary>How long a check may take before it counts as no delegation, for a minute like every other answer.</summary>
-    internal TimeSpan CheckTimeout { get; init; } = TimeSpan.FromSeconds(5);
+    /// <remarks>Through Nym's mixnet a node takes a second to answer, and now and then several.</remarks>
+    internal TimeSpan CheckTimeout { get; init; } = TimeSpan.FromSeconds(settings.ThroughNym ? 10 : 5);
 
     /// <summary>
     /// The helper's key, checked to be on this chain; null with the reason when the helper cannot say, or says nothing
-    /// within <see cref="CheckTimeout"/>.
+    /// within <see cref="CheckTimeout"/>. <paramref name="fresh"/> asks it anew, for how its tunnel is now.
     /// </summary>
-    public async Task<(HelperInfo? Info, string? Problem)> GetHelperAsync(CancellationToken cancellationToken)
+    public async Task<(HelperInfo? Info, string? Problem)> GetHelperAsync(CancellationToken cancellationToken, bool fresh = false)
     {
         var now = clock.GetUtcNow();
-        if (info is { } kept && now - kept.At < KeepHelperInfo)
+        if (!fresh && info is { } kept && now - kept.At < KeepHelperInfo)
             return (kept.Info, null);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         bounded.CancelAfter(CheckTimeout);
         try
         {
-            var fresh = await helper.GetInfoAsync(bounded.Token);
-            if (fresh.ChainId != settings.ChainId)
-                return (null, $"The decryption helper works on chain {fresh.ChainId}, not on {settings.NetworkName} ({settings.ChainId}).");
-            info = new KeptInfo(now, fresh);
-            return (fresh, null);
+            var answer = await helper.GetInfoAsync(bounded.Token);
+            if (answer.ChainId != settings.ChainId)
+                return (null, $"The decryption helper works on chain {answer.ChainId}, not on {settings.NetworkName} ({settings.ChainId}).");
+            info = new KeptInfo(now, answer);
+            return (answer, null);
         }
         catch (HelperException ex)
         {

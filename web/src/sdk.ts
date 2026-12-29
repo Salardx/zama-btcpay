@@ -1,21 +1,28 @@
 import { ZamaSDK } from '@zama-fhe/sdk';
 import { bscTestnet } from '@zama-fhe/sdk/chains';
 import { createConfig } from '@zama-fhe/sdk/viem';
-import { web } from '@zama-fhe/sdk/web';
+import { web, type WebRelayerOptions } from '@zama-fhe/sdk/web';
+import type { EIP1193Provider } from 'viem';
 
 import { RPC_URL } from './config.ts';
+import { pageRoute } from './route.ts';
 import { publicClient, type Wallet } from './wallet.ts';
 
-/** Zama's SDK for a connected wallet: encryption runs in the browser, decryption needs the wallet's signature. */
-export function createSdk(wallet: Wallet): ZamaSDK {
-  const chain = { ...bscTestnet, network: RPC_URL };
+/**
+ * Zama's SDK for a connected wallet: encryption runs in the browser, decryption needs the wallet's signature. A page
+ * that encrypts passes what its route has for that.
+ */
+export function createSdk(wallet: Wallet, encryption: WebRelayerOptions = {}): ZamaSDK {
+  // From an address the SDK makes a client of its own that gives up after 10 seconds, too soon for the mixnet.
+  const network = pageRoute().name === 'nym' ? (publicClient as unknown as EIP1193Provider) : RPC_URL;
+  const chain = { ...bscTestnet, network };
   return new ZamaSDK(
     createConfig({
       chains: [chain],
       publicClient,
       walletClient: wallet.walletClient,
       ethereum: wallet.provider,
-      relayers: { [chain.id]: web() },
+      relayers: { [chain.id]: web(encryption) },
       telemetry: 'off',
     }),
   );

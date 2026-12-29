@@ -24,7 +24,11 @@ export const CHECKOUT_BLOCK: bigint | undefined = __CHECKOUT_BLOCK__ === null ? 
 /** The demo store's receiving address. */
 export const DEMO_MERCHANT: Address = '0x8EB07ABf793505F38Adba6302E021AACd4815dBd';
 
-/** Blocks per eth_getLogs request (0.45 s blocks: about 40 minutes). */
-export const LOG_CHUNK = 5_000n;
+/** Blocks per eth_getLogs request (0.45 s blocks: 75 minutes): the most that node answers. */
+export const LOG_CHUNK = 10_000n;
+/** Asked for the few blocks whose logs that node has dropped: it is a pool, and some of it keeps recent hours only. */
+export const OLD_LOGS_RPC_URL = 'https://bsc-testnet.drpc.org';
+/** The most blocks that this one answers. */
+export const OLD_LOG_CHUNK = 100n;
 /** About a day of blocks: the merchant page reads back this many per day chosen. */
 export const BLOCKS_PER_DAY = 192_000n;
