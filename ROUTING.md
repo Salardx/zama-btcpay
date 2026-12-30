@@ -167,13 +167,13 @@ take days. New payments do not wait for it, and those made soon after the stop b
 
 <!-- measured: routing/report.mjs writes from here -->
 
-Measured on a GitHub Actions runner on 2026-12-30: 3 rounds on the direct route, then 3 through
+Measured [on a GitHub Actions runner](https://github.com/Salardx/zama-btcpay/actions/runs/52772287984) on 2026-12-30: 3 rounds on the direct route, then 3 through
 Nym on the same machine. Each round is a real payment on BSC testnet, decrypted by the helper and listed by the
 merchant page. Then the store proves on chain that it was paid at least 1 cUSDC this month, and the proof page shows
 the answer. On BscScan:
 
-- the payments: direct [1](https://testnet.bscscan.com/tx/0x72eb301a50f7045eb7a80eec5e050501d9d33e864e6fa6a1953ce37498a825a9), [2](https://testnet.bscscan.com/tx/0x67cdf9fbe9f61778f5d4dae2787557bc3c2a5930cbf80e53f88b9039f9413381), [3](https://testnet.bscscan.com/tx/0xdbd7b22f043f56aca7ffbc549e892874986ba4c34a1d3406bd10853ed1294987); through Nym [1](https://testnet.bscscan.com/tx/0x66985601d843c8437cf5a55696a9924e9442ec6544856ecc426295a236c929a1), [2](https://testnet.bscscan.com/tx/0x6e174921719f64ef6c33203e63543bb6799db41b9c68b95c41dbcae55f69e8ae), [3](https://testnet.bscscan.com/tx/0x7b0c797a0afa92cbe0ca6af8ec404ee1eaaada744914485c689f2b43b4a60e30)
-- the proofs: direct [1](https://testnet.bscscan.com/tx/0xe3f3640a7093b2e63a703a4dfc42b2aab39b8970d8c1ddedabb20fe9789d1942), [2](https://testnet.bscscan.com/tx/0x8bedb2eead139b76b718dd562c891a71c10b43e60da89921ed2e4992fea65647), [3](https://testnet.bscscan.com/tx/0x57fe085ecc0d66b58d56f6e358974c4541e436af574f2d78e55ab7aa74e8491c); through Nym [1](https://testnet.bscscan.com/tx/0xa8383dc27985c8bdca60ce0b36ae587eea71e870d540699bc0a6d7c5aee862b0), [2](https://testnet.bscscan.com/tx/0xfb8015a52d83cabdd70e7eb1bebedae228f0de390e3f627eb473725691cc6047), [3](https://testnet.bscscan.com/tx/0xaa784a8ce14811bc79e6bc0f7456f0641bb2fbd1e27fe88de4d18382ca5023fa)
+- the payments: direct [1](https://testnet.bscscan.com/tx/0xf347b6015534816432efa581b0f3e959144d4b25e4c8e3381a70414c38f2239c), [2](https://testnet.bscscan.com/tx/0x07d8fcc3f68aa60179f590e7c517a0fe9d61a03d0cd7172d8b24909f01ebcb84), [3](https://testnet.bscscan.com/tx/0xe13949372139255c9300e472e335a80a73f0561247645c768819c23a754c73e0); through Nym [1](https://testnet.bscscan.com/tx/0x518b345e82b407715624ab70165fba95ca46cfb1128d9fdd294996979d1e6864), [2](https://testnet.bscscan.com/tx/0x5e25b090f08162959cdd7c14ee53e34a5d809d7d2b1a406d70f54f867c8bf1e2), [3](https://testnet.bscscan.com/tx/0x7db145bd0dffa56aca7d19939fa257721f82372bc3513aa3cb488b40536fc993)
+- the proofs: direct [1](https://testnet.bscscan.com/tx/0xc5eb85881d905ee9121c1bfb7c099fda1e56983fa59e6df353930beed6ebfa03), [2](https://testnet.bscscan.com/tx/0x2d7ad4e72738b9fd42a5e8f610d18a74680329a8f45fc5281ed922246a3bb06f), [3](https://testnet.bscscan.com/tx/0x13438b58804cd924937a9b20b2e986e16947eaf69ff2c086826509ffeddd3374); through Nym [1](https://testnet.bscscan.com/tx/0xacc316e182146caffd62c4bc152adc8e7a1e21ef46f15c61869a9810ffe88229), [2](https://testnet.bscscan.com/tx/0xd84786a1642e8bfe845d91c2582823614604bced5dbbde6defefb709d8d4589c), [3](https://testnet.bscscan.com/tx/0x1829f92309e7b3217ea369da3f2c57a2e76f59cf6a7ecb8d7f360b29c289563b)
 
 ### Does anything go around the mixnet?
 
@@ -181,9 +181,9 @@ All 17 checks passed.
 
 | Check | Direct route, the control | Through Nym |  |
 | --- | --- | --- | --- |
-| Address that an echo service sees, asked from the pay page | the machine's own: 4.154.155.99 | Nym's exits: 203.96.177.10, 31.14.238.220, 103.82.101.74 | PASS |
-| Address that it sees, asked by the wallet node | the machine's own (asked by the measuring program): 4.154.155.99 | Nym's exit: 185.254.197.159 | PASS |
-| Address that it sees, asked by the store's helper | the machine's own (asked by the measuring program): 4.154.155.99 | Nym's exit: 143.246.219.127 | PASS |
+| Address that an echo service sees, asked from the pay page | the machine's own: 52.180.151.16 | Nym's exits: 185.254.197.112, 103.82.101.69, 185.246.188.216 | PASS |
+| Address that it sees, asked by the wallet node | the machine's own (asked by the measuring program): 52.180.151.16 | Nym's exit: 180.131.145.17 | PASS |
+| Address that it sees, asked by the store's helper | the machine's own (asked by the measuring program): 52.180.151.16 | Nym's exit: 141.227.135.132 | PASS |
 | XMLHttpRequest from the pay page to the chain's node | HTTP 200 | refused by the page's policy (connect-src) | PASS |
 | WebSocket from the pay page to the chain's node | connected | refused by the page's policy (connect-src) | PASS |
 | XMLHttpRequest from Zama's encryption worker to the chain's node | HTTP 200 | refused by the page's policy (connect-src) | PASS |
@@ -195,14 +195,14 @@ All 17 checks passed.
 | XMLHttpRequest from the tunnel's frame to the chain's node | has no such place | refused by the page's policy (connect-src) | PASS |
 | From the helper and the wallet node to the chain's node, around the route: fetch, kept from before the route; https.get; tls.connect; net.connect; WebSocket | 5 of 5 reached it | the guard refused all 10 | PASS |
 | Connections that these processes opened themselves, and threads that they started, by Node's own notices | 9, to bsc-testnet.bnbchain.org, relayer.testnet.zama.org | none | PASS |
-| Connections of the processes that hold their tunnels, by the guard in each | has no such process | only Nym's directory and gateways: validator.nymtech.net:443, gw-au-02.nym.aethergate.org:9001, nym-exit.ch-3.spectredao.net:9001 | PASS |
-| WebSockets of the pages, their workers and their tunnels' frames, by the browser | 4, to bsc-testnet-rpc.publicnode.com:443 | 24 in 10 pages, all to Nym's entry gateways | PASS |
-| Names of the chain's node, the relayer and the others, in DNS queries and TLS greetings of the whole machine | seen 299 times | none | PASS |
+| Connections of the processes that hold their tunnels, by the guard in each | has no such process | only Nym's directory and gateways: validator.nymtech.net:443, kh1.oceanus-nym-vpn-exit.ch:9001, exits-nl-16.aurorasky.org:9001, nym-exit.johannesburg.unclelem.uk:9001, france1.nymgateway.com:9001 | PASS |
+| WebSockets of the pages, their workers and their tunnels' frames, by the browser | 4, to bsc-testnet-rpc.publicnode.com:443 | 22 in 10 pages, all to Nym's entry gateways | PASS |
+| Names of the chain's node, the relayer and the others, in DNS queries and TLS greetings of the whole machine | seen 283 times | none | PASS |
 
 | Name on the wire |  | Direct | Through Nym |
 | --- | --- | --- | --- |
 | `bsc-testnet-rpc.publicnode.com` | BNB Smart Chain testnet's node | 85 | 0 |
-| `bsc-testnet.bnbchain.org` | BNB Chain's own node, for the wallet, the proof page and blocks that the first one has dropped (on the direct route the helper asks it as well) | 109 | 0 |
+| `bsc-testnet.bnbchain.org` | BNB Chain's own node, for the wallet, the proof page and blocks that the first one has dropped (on the direct route the helper asks it as well) | 93 | 0 |
 | `relayer.testnet.zama.org` | Zama's relayer | 42 | 0 |
 | `ethereum-sepolia-rpc.publicnode.com` | Ethereum's test network, where Zama registers its key | 10 | 0 |
 | `s3.eu-west-1.amazonaws.com` | Zama's key files, which the direct route downloads | 16 | 0 |
@@ -212,8 +212,8 @@ All 17 checks passed.
 
 <details><summary>Every other name heard on the Nym route</summary>
 
-- Nym's directory and entry gateways: `exit-node.finland-14.nym.cat:9001`, `exit-node.finland-23.nym.cat:9001`, `gw-au-02.nym.aethergate.org:9001`, `gw-nl-03.nym.aethergate.org:9001`, `gw-us-04.nym.aethergate.org:9001`, `nym-exit.ch-3.spectredao.net:9001`, `nym-exit.nl-3.silentriver.foo:9001`, `nym-exit.ro-14.lunardao.net:9001`, `nym-exit.ua09.bhsysmx.st:9001`, `se1.oceanus-nym-vpn-exit.ch:9001`, `silentrelay15.testnet25.capetown:9001`, `stake-14.turquoiselab.io:9001`, `us2.oceanus-nym-vpn-exit.ch:9001`, `uzo01.turquoiselab.io:9001`, `validator.nymtech.net`
-- The machine's own and the browser's own: `blob.bl5prdstrz24a.trafficmanager.net`, `content-autofill.googleapis.com`, `glb-2a3c35-public-internal.githubapp.com`, `hosted-compute-request-orchestrator-gccus02-01.githubapp.com`, `hosted-compute-watchdog-gccus02-01.githubapp.com`, `productionresultssa2.blob.core.windows.net`, `www.gstatic.com`
+- Nym's directory and entry gateways: `exit-gatewayfsf.testnet25.capetown:9001`, `exits-nl-16.aurorasky.org:9001`, `france1.nymgateway.com:9001`, `kh1.oceanus-nym-vpn-exit.ch:9001`, `nym-exit-4.openstake.net:9001`, `nym-exit-be01.hermes-stakepool.de:9001`, `nym-exit.ca12.bhsysmx.st:9001`, `nym-exit.johannesburg.unclelem.uk:9001`, `nym-exit.latvia.turquoiselab.io:9001`, `nym-exit.nl-1.silentriver.foo:9001`, `nym-exit.node13.vinlexnodes.xyz:9001`, `possum.jeffrichards.io:9001`, `stake-13.turquoiselab.io:9001`, `uzo18.turquoiselab.io:9001`, `validator.nymtech.net`, `vmi3550337.contaboserver.net:9001`
+- The machine's own and the browser's own: `content-autofill.googleapis.com`, `glb-p4a577-public-internal.githubapp.com`, `hosted-compute-request-orchestrator-prod-eus-01.githubapp.com`, `hosted-compute-watchdog-prod-eus-01.githubapp.com`, `www.gstatic.com`
 
 </details>
 
@@ -227,33 +227,33 @@ wallet gives once an hour, is not counted.
 
 | Flow | Direct | Through Nym |
 | --- | --- | --- |
-| Tunnel setup, a page: from opening it to the first answer through Nym | – | 29 s (21 s to 62 s) |
-| Tunnel setup, the helper or the wallet node: from its start to the first answer through Nym | – | 20 s (17 s to 24 s) |
-| Pay page: a small request to a new host, the echo service, with its name lookup and its connection | 94 ms (93 ms to 118 ms) | 17 s (13 s to 27 s) |
-| Pay page: balance and approval, two chain reads | 208 ms (190 ms to 227 ms) | 2.3 s (666 ms to 3.8 s) |
-| Pay page: decrypting the customer's balance, chain and relayer | 4.5 s (4.2 s to 5.0 s) | 21 s (15 s to 22 s) |
-| Pay page, from the moment the wallet is connected: checking Zama's key on Ethereum's test network, encrypting the amount, and its proof checked by the relayer | 16 s (16 s to 16 s) | 82 s (67 s to 83 s) |
-| Wallet: nonce, gas and gas price, the signed payment and its block | 2.7 s (1.6 s to 4.5 s) | 15 s (11 s to 19 s) |
-| Pay page: the payment's receipt, from the chain | 163 ms (160 ms to 183 ms) | 2.4 s (2.0 s to 3.5 s) |
-| Pay page: decrypting what was paid, chain and relayer | 11 s (11 s to 11 s) | 21 s (14 s to 28 s) |
-| Pay page: the whole payment, from pressing Pay to showing what was paid | 14 s (13 s to 16 s) | 42 s (31 s to 44 s) |
-| Merchant page: checking the delegation, one chain read | 188 ms (180 ms to 444 ms) | 5.2 s (3.3 s to 7.7 s) |
-| Merchant page: a day's payments, twenty log reads or more, and the blocks that the node has dropped | 197 ms (191 ms to 326 ms) | 2.4 s (2.3 s to 4.6 s) |
-| Merchant page: decrypting the list, chain and relayer | 4.6 s (4.3 s to 5.4 s) | 26 s (17 s to 26 s) |
-| Merchant page: decrypting the month's total, chain and relayer | 3.5 s (3.4 s to 3.5 s) | 17 s (14 s to 18 s) |
-| Merchant page: a proof about that total: the wallet's signed transaction, its block and its receipt | 2.2 s (1.7 s to 5.7 s) | 11 s (11 s to 12 s) |
-| Proof page: the proof's receipt and block from the chain, and decrypting its answer, chain and relayer | 9.7 s (9.7 s to 13 s) | 26 s (25 s to 26 s) |
-| Server: the newest block | 106 ms (104 ms to 118 ms) | 1.1 s (1.1 s to 1.4 s) |
-| Server: payment logs of 5,000 blocks | 111 ms (110 ms to 116 ms) | 1.8 s (1.0 s to 3.4 s) |
-| Server: decrypting a payment's amount, chain and relayer, the try that succeeded | 4.0 s (3.4 s to 4.7 s) | 13 s (12 s to 20 s) |
-| Server: finding a payment by its block's header and receipts, as when the node has dropped its logs | 441 ms (423 ms to 448 ms) | 12 s (8.3 s to 20 s) |
+| Tunnel setup, a page: from opening it to the first answer through Nym | – | 21 s (18 s to 49 s) |
+| Tunnel setup, the helper or the wallet node: from its start to the first answer through Nym | – | 43 s (25 s to 61 s) |
+| Pay page: a small request to a new host, the echo service, with its name lookup and its connection | 84 ms (71 ms to 88 ms) | 7.8 s (7.7 s to 22 s) |
+| Pay page: balance and approval, two chain reads | 152 ms (148 ms to 181 ms) | 884 ms (651 ms to 890 ms) |
+| Pay page: decrypting the customer's balance, chain and relayer | 3.9 s (3.8 s to 4.0 s) | 14 s (13 s to 18 s) |
+| Pay page, from the moment the wallet is connected: checking Zama's key on Ethereum's test network, encrypting the amount, and its proof checked by the relayer | 14 s (13 s to 14 s) | 49 s (48 s to 52 s) |
+| Wallet: nonce, gas and gas price, the signed payment and its block | 1.5 s (984 ms to 1.6 s) | 8.2 s (6.8 s to 12 s) |
+| Pay page: the payment's receipt, from the chain | 110 ms (103 ms to 112 ms) | 2.6 s (2.0 s to 3.6 s) |
+| Pay page: decrypting what was paid, chain and relayer | 5.8 s (5.8 s to 8.4 s) | 15 s (14 s to 44 s) |
+| Pay page: the whole payment, from pressing Pay to showing what was paid | 7.6 s (7.0 s to 10 s) | 31 s (24 s to 54 s) |
+| Merchant page: checking the delegation, one chain read | 140 ms (135 ms to 172 ms) | 2.2 s (1.6 s to 2.8 s) |
+| Merchant page: a day's payments, twenty log reads or more, and the blocks that the node has dropped | 211 ms (196 ms to 240 ms) | 4.5 s (3.8 s to 8.2 s) |
+| Merchant page: decrypting the list, chain and relayer | 4.2 s (4.2 s to 4.4 s) | 23 s (16 s to 27 s) |
+| Merchant page: decrypting the month's total, chain and relayer | 3.3 s (3.2 s to 3.3 s) | 13 s (12 s to 17 s) |
+| Merchant page: a proof about that total: the wallet's signed transaction, its block and its receipt | 1.1 s (1.1 s to 1.5 s) | 6.7 s (6.6 s to 10 s) |
+| Proof page: the proof's receipt and block from the chain, and decrypting its answer, chain and relayer | 6.7 s (6.6 s to 9.1 s) | 25 s (20 s to 30 s) |
+| Server: the newest block | 77 ms (77 ms to 129 ms) | 613 ms (593 ms to 800 ms) |
+| Server: payment logs of 5,000 blocks | 108 ms (91 ms to 108 ms) | 1.9 s (680 ms to 4.1 s) |
+| Server: decrypting a payment's amount, chain and relayer, the try that succeeded | 2.7 s (2.7 s to 3.8 s) | 15 s (11 s to 16 s) |
+| Server: finding a payment by its block's header and receipts, as when the node has dropped its logs | 207 ms (196 ms to 209 ms) | 5.5 s (3.4 s to 8.9 s) |
 
 Blocks that a day's list took from the second node, since the first had dropped their logs: none on the
 direct route, none through Nym.
 
-10 pages went through Nym: 8 with one tunnel each; 2 met an exit that gave no answer or gave out, and replaced it.
-The helper used 1 tunnel in all: 67 requests answered, 0 not.
-The wallet node used 1 tunnel in all: 70 requests answered, 0 not.
+10 pages went through Nym: 9 with one tunnel each; 1 met an exit that gave no answer or gave out, and replaced it.
+The helper used 2 tunnels in all: 67 requests answered, 0 not.
+The wallet node used 2 tunnels in all: 54 requests answered, 0 not.
 At the end the helper was asked every 20 seconds for 10 minutes: 29 of 29 questions were answered.
 
 <!-- to here -->
