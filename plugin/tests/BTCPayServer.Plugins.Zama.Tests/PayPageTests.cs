@@ -55,6 +55,7 @@ public class PayPageTests
         foreach (var (name, policy) in new[]
                  {
                      ("pay.html", UIZamaPayController.DirectPolicy), ("merchant.html", UIZamaPayController.DirectPolicy),
+                     ("proof.html", UIZamaPayController.DirectPolicy), ("proof-nym.html", UIZamaPayController.NymPolicy),
                      ("pay-nym.html", UIZamaPayController.NymPolicy), ("merchant-nym.html", UIZamaPayController.NymPolicy),
                      ("nym-tunnel.html", UIZamaPayController.TunnelPolicy),
                  })

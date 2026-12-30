@@ -9,8 +9,8 @@
 //   CARD_REPO_URL, CARD_DEMO_URL    optional https links for the closing card
 //
 // BTCPay Server must reach the decryption helper (ZAMA_HELPER_URL and ZAMA_HELPER_TOKEN, as the workflow sets them).
-// The store's key is made for this run and never leaves this process: its address receives the payment, so the
-// merchant view lists this run's payment alone.
+// The store's key is made for the run and never leaves this process, so the store has this run's payment alone. A story
+// can bring another key instead: the demo site's store has books to show.
 //
 // Writes out/: raw.webm, timeline.json, thumbnail.png, shots/*.png, record.log, wallet.log, browser.log, and
 // failure.html when a step fails. Exits 1 when a step fails; the video up to there is kept.
@@ -75,13 +75,9 @@ if (!base || !email || !password || !/^0x[0-9a-fA-F]{64}$/.test(payerKey)) {
   process.exit(2);
 }
 
-export const wallet = createTestWallet({
-  rpcUrl: process.env.RPC_URL || 'https://bsc-testnet-rpc.publicnode.com',
-  keys: { customer: payerKey, store: generatePrivateKey() },
-  log: writer('wallet.log', true),
-});
-const customer = wallet.address('customer');
-export const storeAddress = wallet.address('store');
+/** @type {ReturnType<typeof createTestWallet>} The story's wallet: the customer's account and the store's. */
+export let wallet;
+export let storeAddress;
 
 const authorization = `Basic ${Buffer.from(`${email}:${password}`).toString('base64')}`;
 /** BTCPay Server's Greenfield API, as the server's admin. */
@@ -368,7 +364,14 @@ export async function card(name, ms, values = {}) {
  * Makes the store, opens a browser that is signed in to BTCPay Server, and records `story`, which gets the store's id.
  * `name` becomes part of the video's file name. Ends the process, with 1 when a step failed.
  */
-export async function record(name, story) {
+export async function record(name, story, { storeKey = generatePrivateKey() } = {}) {
+  wallet = createTestWallet({
+    rpcUrl: process.env.RPC_URL || 'https://bsc-testnet-rpc.publicnode.com',
+    keys: { customer: payerKey, store: storeKey },
+    log: writer('wallet.log', true),
+  });
+  storeAddress = wallet.address('store');
+  const customer = wallet.address('customer');
   let browser;
   let context;
   let pageCreatedAt;

@@ -1,12 +1,14 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  // Each is the script of a page; src/nym/pay.ts and src/nym/merchant.ts are those of the pages that vite.config.ts makes.
+  // Each is the script of a page; those in src/nym/ are for the pages that vite.config.ts makes.
   "entry": [
     "src/index.ts",
     "src/pay.ts",
     "src/merchant.ts",
+    "src/proof.ts",
     "src/nym/pay.ts",
     "src/nym/merchant.ts",
+    "src/nym/proof.ts",
     "src/nym/tunnel-frame.ts",
     "test/**/*.test.ts",
   ],

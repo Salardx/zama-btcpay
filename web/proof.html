@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="./icon.svg" />
+    <title>A store's proof · Confidential checkout</title>
+    <script type="module" src="./src/proof.ts"></script>
+  </head>
+  <body>
+    <header class="top">
+      <span class="brand">Confidential checkout</span>
+      <span class="network">BNB Smart Chain testnet · Zama FHE</span>
+    </header>
+    <main>
+      <aside id="route" class="route" aria-label="Network route"></aside>
+
+      <section id="bad-link" class="card" hidden>
+        <h1>This link names no proof</h1>
+        <p>It should end in <span class="mono">#tx=</span> and the transaction in which the store made one.</p>
+      </section>
+
+      <section id="statement" class="card" hidden>
+        <h1 id="label" class="label">A store's books</h1>
+        <p id="answer" class="amount"></p>
+        <p id="sentence"></p>
+        <dl id="facts" class="facts"></dl>
+        <p id="status" class="status" role="status"></p>
+      </section>
+
+      <section id="connect" class="card" hidden>
+        <h2>Read it as the reader</h2>
+        <p class="hint">Your wallet signs a decryption permit. Nothing goes on chain.</p>
+        <div id="wallets" class="wallets"></div>
+        <p id="connect-status" class="status" role="status"></p>
+      </section>
+
+      <section id="how-proof" class="card" hidden>
+        <h2>How this page knows</h2>
+        <p>
+          The checkout contract adds up what each store is paid, on the encrypted amounts. In this transaction it
+          compared the store's sum with the number, still encrypted, and opened the answer alone. Zama's key service
+          decrypted it for this page, and your browser checked the signatures against the signers named on chain. The
+          sum stays the store's secret.
+        </p>
+        <h2>What to check yourself</h2>
+        <ul>
+          <li>
+            Whose address it is. Anyone can pass on another store's proof, so compare the address above with the one
+            that this store takes its payments at.
+          </li>
+          <li>
+            Who the customers were, if it matters. A store can pay itself, but the addresses that paid are public.
+          </li>
+          <li>What the store gave back, if it matters. Refunds are not deducted.</li>
+          <li>
+            That the page is honest. If the store's own server sent you this one, open the link on a copy that you
+            trust,
+            <a id="other-copy" href="https://salardx.github.io/zama-btcpay/proof.html">the demo site's</a> for instance.
+          </li>
+        </ul>
+      </section>
+
+      <section id="how-sum" class="card" hidden>
+        <h2>What the reader learns</h2>
+        <p>
+          One number: what the store was paid in these months, up to that time. The checkout contract added it up on the
+          encrypted amounts. The reader sees nothing that came in later, and no single payment, unless it was the only
+          one.
+        </p>
+      </section>
+    </main>
+    <footer>A testnet demo: Zama's mock USDC on BNB Smart Chain testnet, no real money.</footer>
+  </body>
+</html>

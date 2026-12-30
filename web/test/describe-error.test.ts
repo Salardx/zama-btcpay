@@ -40,6 +40,26 @@ void describe('describeError', () => {
     assert.match(describeError(await thrownBy(-32_000, 'The node is busy.')), /The node is busy\./);
   });
 
+  void it('says what to do when the wallet keeps the account to itself', () => {
+    const wrapped = new Error('Transaction failed during setOperator', { cause: { code: 4100, message: 'No.' } });
+    assert.match(describeError(wrapped), /^The wallet does not let this page use this account\. Reload/);
+  });
+
+  void it("says so when Zama's access list refuses the reader", () => {
+    const refused = Object.assign(new Error('0x57 is not authorized to decrypt'), { code: 'NOT_ENTITLED' });
+    assert.match(describeError(refused), /^Refused: Zama's access list on chain/);
+  });
+
+  void it("adds the reason to the bare words of Zama's SDK", () => {
+    const failed = (cause: unknown) => describeError(new Error('Transaction failed during shield.', { cause }));
+    assert.equal(
+      failed(viemError('RPC Request failed.', 'txpool is full')),
+      'Transaction failed during shield: RPC Request failed. (txpool is full)',
+    );
+    assert.equal(failed(new Error('Transaction failed during shield.')), 'Transaction failed during shield.');
+    assert.equal(failed('text'), 'Transaction failed during shield.');
+  });
+
   void it('keeps the reason that viem writes on a line of its own', () => {
     assert.equal(
       describeError(viemError('The contract function "pay" reverted with the following reason:\nInvoice already paid')),

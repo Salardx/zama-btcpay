@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="./icon.svg" />
     <title>Pay privately · Confidential checkout</title>
     <script type="module" src="./src/pay.ts"></script>
   </head>
@@ -31,7 +32,8 @@
         </dl>
         <p class="note">
           The amount is encrypted in this browser before it leaves it. On chain everyone sees that you paid this
-          merchant, not how much: only you and the merchant can read the amount.
+          merchant, not how much: besides you, only the merchant and the key that it lets its server use can read the
+          amount.
         </p>
       </section>
 
@@ -80,7 +82,10 @@
         <p id="done-text"></p>
         <h3>What everyone else sees on chain</h3>
         <dl id="chain-view" class="facts mono"></dl>
-        <p class="hint">The amount is an encrypted handle. The token's own transfer event carries a handle too.</p>
+        <p class="hint">
+          The amount is a handle: 32 bytes that name the encrypted number and do not say it. The token's own transfer
+          event carries one too.
+        </p>
         <p><a id="return-link" class="button" hidden>Back to the store</a></p>
       </section>
     </main>

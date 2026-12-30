@@ -15,6 +15,7 @@ import {
 
 const MERCHANT = '0x8eb07abf793505f38adba6302e021aacd4815dbd';
 const CHECKOUT = '0x1111111111111111111111111111111111111111';
+const HOST = 'shop.example';
 const REF = `0x${'ab'.repeat(32)}`;
 
 function params(values: Record<string, string>) {
@@ -83,11 +84,11 @@ void describe('invoice links', () => {
         merchant: MERCHANT,
         amount: '12.50',
         ref: REF.toUpperCase().replace('0X', '0x'),
-        checkout: CHECKOUT,
         label: '  Coffee beans  ',
         return: 'https://shop.example/invoice/1',
       }),
-      undefined,
+      CHECKOUT,
+      HOST,
     );
     assert.ok(parsed.ok);
     assert.deepEqual(parsed.value, {
@@ -100,32 +101,52 @@ void describe('invoice links', () => {
     });
   });
 
-  void it('uses the default checkout and drops a return link that is not http(s)', () => {
-    const parsed = parseInvoice(
-      params({ merchant: MERCHANT, amount: '1', ref: REF, return: 'javascript:alert(1)' }),
-      CHECKOUT,
-    );
+  void it('pays through the contract of the build, whatever a link names', () => {
+    // The customer lets that contract move all of its cUSDC for an hour.
+    const checkout = `0x${'66'.repeat(20)}`;
+    const parsed = parseInvoice(params({ merchant: MERCHANT, amount: '1', ref: REF, checkout }), CHECKOUT, HOST);
     assert.ok(parsed.ok);
     assert.equal(parsed.value.checkout, CHECKOUT);
-    assert.equal(parsed.value.returnUrl, undefined);
     assert.equal(parsed.value.label, undefined);
   });
 
+  void it('leads back to the site that the page is on, and nowhere else', () => {
+    const backTo = (link: string) => {
+      const parsed = parseInvoice(params({ merchant: MERCHANT, amount: '1', ref: REF, return: link }), CHECKOUT, HOST);
+      assert.ok(parsed.ok);
+      return parsed.value.returnUrl;
+    };
+    assert.equal(backTo('http://shop.example/i/1'), 'http://shop.example/i/1');
+    for (const link of [
+      'https://shop.example.evil.test/i/1',
+      'https://shop.example@evil.test/i/1',
+      'https://shop.example:8443/i/1',
+      'javascript:alert(1)',
+      // Android starts apps with these.
+      'intent://shop.example/i/1',
+      '//shop.example/i/1',
+      'i/1',
+      '',
+    ]) {
+      assert.equal(backTo(link), undefined, link);
+    }
+  });
+
   void it('says what is wrong with a broken link', () => {
-    const good = { merchant: MERCHANT, amount: '1', ref: REF, checkout: CHECKOUT };
+    const good = { merchant: MERCHANT, amount: '1', ref: REF };
     const cases: [Record<string, string>, RegExp][] = [
       [{ ...good, merchant: 'shop' }, /merchant/],
       [{ ...good, amount: '0' }, /amount/],
       [{ ...good, ref: '0x1234' }, /reference/],
-      [{ ...good, checkout: 'none' }, /checkout/],
     ];
     for (const [values, message] of cases) {
-      const parsed = parseInvoice(params(values), undefined);
+      const parsed = parseInvoice(params(values), CHECKOUT, HOST);
       assert.ok(!parsed.ok);
       assert.match(parsed.error, message);
     }
-    const noCheckout = parseInvoice(params({ merchant: MERCHANT, amount: '1', ref: REF }), undefined);
-    assert.ok(!noCheckout.ok);
+    const notDeployed = parseInvoice(params(good), undefined, HOST);
+    assert.ok(!notDeployed.ok);
+    assert.match(notDeployed.error, /checkout contract/);
   });
 
   void it('round-trips through the link it builds', () => {
@@ -144,7 +165,7 @@ void describe('invoice links', () => {
     assert.equal(search, '');
     // Nor does it matter what a social network adds to the link.
     for (const added of [search, '?fbclid=IwAR0&ref=share']) {
-      const parsed = parseInvoice(linkParameters({ search: added, hash }), undefined);
+      const parsed = parseInvoice(linkParameters({ search: added, hash }), CHECKOUT, HOST);
       assert.ok(parsed.ok);
       assert.deepEqual(parsed.value, invoice);
     }

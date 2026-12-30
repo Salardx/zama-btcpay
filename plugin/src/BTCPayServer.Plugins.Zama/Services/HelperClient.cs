@@ -39,7 +39,7 @@ public sealed record NymTunnel(bool Stands, DateTimeOffset? Since, string? Exit,
 /// <summary>
 /// The decryption helper next to BTCPay Server (../helper): a small Node service on Zama's SDK, which is TypeScript
 /// only. It holds a key with no funds that merchants delegate decryption to, and turns encrypted amount handles into
-/// numbers for them. It can read amounts paid to a merchant who delegated; it can move nothing.
+/// numbers for them. It can read every cUSDC amount of a merchant who delegated; it can move nothing.
 /// </summary>
 public sealed class HelperClient(HttpClient http, ZamaSettings settings)
 {

@@ -2,10 +2,10 @@
 
 `record.mjs` records the demo in a real browser (Chromium, driven by Playwright): BTCPay Server 2.4.7 with the cUSDC
 plugin, the store delegating decryption to its server, a customer paying an invoice on BNB Smart Chain testnet, the
-invoice settling, and what anyone sees of the store's payments against what the store sees. `record-nym.mjs` records a
-payment for which everyone reaches the chain and Zama through Nym's mixnet, and what becomes of a request that tries to
-go around. `recorder.mjs` is what the two share. `assemble.mjs` turns a recording into an MP4 of three minutes at most.
-Captions take the place of a voice; title cards (`cards.html`) open and close it.
+invoice settling, what anyone sees of the store's payments against what the store sees, and the store proving a minimum
+of sales. `record-nym.mjs` records a payment for which everyone reaches the chain and Zama through Nym's mixnet, and
+what becomes of a request that tries to go around. `recorder.mjs` is what the two share. `assemble.mjs` turns a recording
+into an MP4 of three minutes at most. Captions take the place of a voice; title cards (`cards.html`) open and close it.
 
 What is on screen is the real thing: the plugin's pages, served by BTCPay Server; transactions on BNB Smart Chain
 testnet with Zama's mock USDC; the amount encrypted in the browser; decryptions through Zama's relayer. Two things
@@ -22,14 +22,16 @@ customer's machine would, and the recorder starts one request that goes around t
 
 ## What a run does
 
-1. Makes a key for the store, sends it 0.0005 tBNB from the customer's account for its delegation, and creates the
-   store "Corner Coffee" over BTCPay's Greenfield API with that address. A new store address each run means the
-   merchant view lists that run's payment alone. The key stays inside the recorder and is gone when it ends.
+1. Takes the demo site's store, whose key everybody has: the visitors of the demo have paid it, so it has books to show.
+   Sends it 0.0005 tBNB from the customer's account for its delegation and its proof, and creates the store "Corner
+   Coffee" over BTCPay's Greenfield API with that address. The second recording makes a key of its own for the store,
+   which stays inside the recorder and is gone when it ends.
 2. Records: the title cards; the store page before the delegation; the store's wallet delegating on the plugin's
    merchant page; the store page after it; an invoice of 12.50 cUSDC at checkout; the pay page as the customer
    (connect, mint test USDC, shield a round 100 into cUSDC, pay with the amount encrypted, the decrypted result); the
    checkout turning paid; the invoice in BTCPay Server; the merchant view, encrypted for anyone, then decrypted by the
-   store's wallet; the closing cards.
+   store's wallet; the total of the month, the proof that it is at least 500 cUSDC, and the page that shows its answer
+   to anyone; the closing cards.
 3. `assemble.mjs` cuts, speeds up and encodes.
 
 The second recording begins with the delegation made, off camera. It shows the title cards; the route on the store page;
@@ -38,7 +40,7 @@ request; the checkout turning paid; and the addresses that an echo service saw i
 exits of the page's, the wallet's and the server's tunnels.
 
 A run spends about 0.0006 tBNB at BNB Smart Chain testnet's 0.1 gwei, most of it the 0.0005 left at the store's
-throwaway address; the recorder wants 0.002 tBNB in the customer's account before it starts.
+address; the recorder wants 0.002 tBNB in the customer's account before it starts.
 
 ## Where it runs
 

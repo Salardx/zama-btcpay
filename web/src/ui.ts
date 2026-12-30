@@ -1,9 +1,13 @@
 import type { Hex } from 'viem';
 
 import { EXPLORER } from './config.ts';
+import type { DemoRole } from './demo-wallets.ts';
 import { describeError } from './describe-error.ts';
 import { linkParameters } from './invoice.ts';
-import { connect, discoverWallets, type Wallet, type WalletInfo } from './wallet.ts';
+import { connect, discoverWallets, pageTransport, type Wallet, type WalletInfo } from './wallet.ts';
+
+// Filled in at build time: whether the pages are the demo site's, or those that the plugin brings along.
+declare const __DEMO_SITE__: boolean;
 
 /** The element with this id; the pages are static, so a missing one is a bug. */
 export function byId(id: string): HTMLElement {
@@ -21,6 +25,12 @@ export function byIdAs<T extends HTMLElement>(id: string, kind: new () => T): T 
 
 export function setText(id: string, text: string): void {
   byId(id).textContent = text;
+}
+
+/** Writes `text` to the status element `statusId`, which may have shown an error before. */
+export function setStatus(statusId: string, text: string): void {
+  setText(statusId, text);
+  byId(statusId).classList.remove('error');
 }
 
 export function show(id: string, visible = true): void {
@@ -56,8 +66,20 @@ export function txLink(hash: Hex): HTMLAnchorElement {
   return link(`${EXPLORER}/tx/${hash}`, short(hash));
 }
 
-export function addressLink(address: string): HTMLAnchorElement {
-  return link(`${EXPLORER}/address/${address}`, short(address));
+export function addressLink(address: string, text = short(address)): HTMLAnchorElement {
+  return link(`${EXPLORER}/address/${address}`, text);
+}
+
+/** Fills the list `id` of terms with what they stand for. */
+export function showFacts(id: string, rows: readonly (readonly [term: string, value: Node | string])[]): void {
+  byId(id).replaceChildren(
+    ...rows.flatMap(([term, value]) => {
+      const [dt, dd] = [document.createElement('dt'), document.createElement('dd')];
+      dt.textContent = term;
+      dd.append(value);
+      return [dt, dd];
+    }),
+  );
 }
 
 /** Writes `error` to the status element `statusId`, marked as an error. */
@@ -79,8 +101,7 @@ export async function runStep(
   const idle = button.textContent;
   button.disabled = true;
   button.textContent = busyText;
-  setText(statusId, '');
-  byId(statusId).classList.remove('error');
+  setStatus(statusId, '');
   try {
     await task();
   } catch (error) {
@@ -104,38 +125,75 @@ export async function withoutLeaving<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Resolves with the wallet that the person connects, out of those that `listId` offers. */
+export function chooseWallet(listId: string, statusId: string, roles: readonly DemoRole[]): Promise<Wallet> {
+  return withWallet(listId, statusId, roles, (wallet) => Promise.resolve(wallet));
+}
+
 /**
- * Fills the element `listId` with one button per wallet the browser has, and resolves with the wallet the person
- * connects. The list stays up until a connection succeeds.
+ * Fills the element `listId` with one button per wallet the browser has, and resolves with what `use` makes of the one
+ * that the person connects. The list stays up until that succeeds. On the demo site the wallets of `roles` come first.
  */
-export function chooseWallet(listId: string, statusId: string): Promise<Wallet> {
+export async function withWallet<T>(
+  listId: string,
+  statusId: string,
+  roles: readonly DemoRole[],
+  use: (wallet: Wallet) => Promise<T>,
+): Promise<T> {
+  const demo = await demoWallets(roles);
   return new Promise((resolve) => {
     const list = byId(listId);
-    discoverWallets((wallets: readonly WalletInfo[]) => {
-      list.replaceChildren();
-      if (wallets.length === 0) {
-        const note = document.createElement('p');
-        note.textContent = 'No wallet found in this browser. Install one (MetaMask, Rabby, OKX, Trust…) and reload.';
-        list.append(note);
-        return;
+    const offer = (info: WalletInfo) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      if (info.isDemo) button.className = 'primary';
+      if (info.icon !== undefined) {
+        const img = document.createElement('img');
+        img.src = info.icon;
+        img.alt = '';
+        button.append(img);
       }
-      for (const info of wallets) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        if (info.icon !== undefined) {
-          const img = document.createElement('img');
-          img.src = info.icon;
-          img.alt = '';
-          button.append(img);
-        }
-        button.append(`Connect ${info.name}`);
-        button.addEventListener('click', () => {
-          void runStep(button, 'Connecting…', statusId, async () => {
-            resolve(await connect(info.provider));
-          });
+      button.append(info.isDemo ? `Use ${info.name}` : `Connect ${info.name}`);
+      button.addEventListener('click', () => {
+        void runStep(button, 'Connecting…', statusId, async () => {
+          resolve(await use(await connect(info)));
         });
-        list.append(button);
+      });
+      return button;
+    };
+    discoverWallets((wallets) => {
+      list.replaceChildren(...[...demo, ...wallets].map(offer));
+      if (demo.length > 0) {
+        list.append(
+          note(
+            'No wallet needed: the demo brings its own, part of this page. They hold test money, and sign at once what ' +
+              'yours would ask you about.',
+          ),
+        );
+      } else if (wallets.length === 0) {
+        list.append(note('No wallet found in this browser. Install one (MetaMask, Rabby, OKX, Trust…) and reload.'));
       }
     });
   });
+}
+
+function note(text: string): HTMLParagraphElement {
+  const p = document.createElement('p');
+  p.className = 'hint';
+  p.textContent = text;
+  return p;
+}
+
+/** The demo site's own wallets, for whoever has none at hand. */
+async function demoWallets(roles: readonly DemoRole[]): Promise<WalletInfo[]> {
+  if (!__DEMO_SITE__) return [];
+  const { demoWallet } = await import('./demo-wallets.ts').catch(() => {
+    throw new Error('A part of this page did not load: there may be a newer version of it. Reload the page.');
+  });
+  return roles.map((role) => ({
+    name: role === 'stranger' ? "a stranger's wallet" : `the demo ${role}'s wallet`,
+    icon: undefined,
+    provider: demoWallet(role, pageTransport),
+    isDemo: true,
+  }));
 }

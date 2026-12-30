@@ -6,11 +6,15 @@
 import { createRequire } from 'node:module';
 
 const require = createRequire(new URL('../web/package.json', import.meta.url));
-const { createPublicClient, createWalletClient, http } = require('viem');
+const { createPublicClient, createWalletClient, http, keccak256, stringToHex } = require('viem');
 const { generatePrivateKey, privateKeyToAccount } = require('viem/accounts');
 const { bscTestnet } = require('viem/chains');
 
 export { generatePrivateKey };
+
+/** The key of one of the demo site's own wallets, which everybody has (../web/src/demo-wallets.ts). */
+export const demoKey = (name) =>
+  keccak256(stringToHex(`Anybody may use this test wallet of the zama-btcpay demo: ${name}`));
 
 const CHAIN_ID = 97;
 const ICON =

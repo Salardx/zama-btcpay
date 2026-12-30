@@ -26,7 +26,7 @@ public class CheckoutTests
     {
         var settings = ZamaSettings.BscTestnet() with { ThroughNym = throughNym };
         var link = ZamaPaymentLinkExtension.Build("https://shop.test/btcpay", settings.PayPage, "0x8EB07ABf793505F38Adba6302E021AACd4815dBd", 12.5m, Ref,
-            "0x64893fc6404b9ca5c9878b9d23eb9eabad4aadae", "INV1", null);
+            "INV1", null);
         Assert.NotNull(link);
         var url = new Uri(link);
         Assert.Equal(page, url.AbsolutePath);
@@ -34,7 +34,8 @@ public class CheckoutTests
         Assert.Equal("0x8EB07ABf793505F38Adba6302E021AACd4815dBd", query["merchant"]);
         Assert.Equal("12.5", query["amount"]);
         Assert.Equal(Ref, query["ref"]);
-        Assert.Equal("0x64893fc6404b9ca5c9878b9d23eb9eabad4aadae", query["checkout"]);
+        // A page that took the contract from its link would let a stranger's contract move a customer's cUSDC.
+        Assert.DoesNotContain("checkout", query.Keys);
         Assert.Equal("Invoice INV1", query["label"]);
         Assert.Equal("https://shop.test/btcpay/i/INV1", query["return"]);
     }
@@ -42,11 +43,11 @@ public class CheckoutTests
     [Fact]
     public void Shortens_the_label_and_links_nothing_when_nothing_is_due()
     {
-        var link = ZamaPaymentLinkExtension.Build("https://shop.test", "pay.html", Merchant, 0.000001m, Ref, Merchant, "INV1", "  " + new string('x', 200) + " ");
+        var link = ZamaPaymentLinkExtension.Build("https://shop.test", "pay.html", Merchant, 0.000001m, Ref, "INV1", "  " + new string('x', 200) + " ");
         var query = QueryHelpers.ParseQuery(new Uri(link!).Query).ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
         Assert.Equal(new string('x', ZamaPaymentLinkExtension.MaxLabel), query["label"]);
         Assert.Equal("0.000001", query["amount"]);
-        Assert.Null(ZamaPaymentLinkExtension.Build("https://shop.test", "pay.html", Merchant, 0m, Ref, Merchant, "INV1", null));
+        Assert.Null(ZamaPaymentLinkExtension.Build("https://shop.test", "pay.html", Merchant, 0m, Ref, "INV1", null));
     }
 
     static ZamaPaymentMethodHandler Handler(string expiry, ZamaWatch watch)
@@ -109,7 +110,7 @@ public class CheckoutTests
     [Fact]
     public void Embeds_the_pages_and_every_file_they_load()
     {
-        string[] pages = ["merchant-nym.html", "merchant.html", "nym-tunnel.html", "pay-nym.html", "pay.html"];
+        string[] pages = ["merchant-nym.html", "merchant.html", "nym-tunnel.html", "pay-nym.html", "pay.html", "proof-nym.html", "proof.html"];
         Assert.Equal(pages, UIZamaPayController.Files.Keys.Where(name => name.EndsWith(".html", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         Assert.Contains(UIZamaPayController.Files.Keys, name => name.StartsWith("assets/encrypt.worker-", StringComparison.Ordinal));
         foreach (var page in pages)
@@ -119,6 +120,25 @@ public class CheckoutTests
             Assert.NotEmpty(loaded);
             Assert.All(loaded, file => Assert.Contains(file, UIZamaPayController.Files.Keys));
         }
+    }
+
+    /// <summary>A payment through another contract than the one that the server reads would settle nothing.</summary>
+    [Fact]
+    public void Embeds_pages_that_pay_through_the_contract_that_the_server_reads()
+    {
+        var checkout = ZamaSettings.BscTestnet().Checkout;
+        Assert.Contains(UIZamaPayController.Files.Keys, name => name.EndsWith(".js", StringComparison.Ordinal)
+            && Html(name).Contains(checkout, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The demo site offers wallets whose keys everybody knows: a build of the pages for it must never get into the plugin.</summary>
+    [Fact]
+    public void Embeds_no_demo_wallet()
+    {
+        var scripts = UIZamaPayController.Files.Keys.Where(name => name.EndsWith(".js", StringComparison.Ordinal)).ToList();
+        Assert.Contains(scripts, name => Html(name).Contains("InvoicePaid", StringComparison.Ordinal));
+        Assert.DoesNotContain(scripts, name => name.Contains("demo", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(scripts, name => Html(name).Contains("may use this test wallet", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -159,7 +179,8 @@ public class CheckoutTests
         // The pages carry the same limits themselves, for a server that sends no policy, and nothing they load weakens them.
         foreach (var (page, policy) in new[]
                  {
-                     ("pay-nym.html", UIZamaPayController.NymPolicy), ("merchant-nym.html", UIZamaPayController.NymPolicy), ("nym-tunnel.html", UIZamaPayController.TunnelPolicy),
+                     ("pay-nym.html", UIZamaPayController.NymPolicy), ("merchant-nym.html", UIZamaPayController.NymPolicy),
+                     ("proof-nym.html", UIZamaPayController.NymPolicy), ("nym-tunnel.html", UIZamaPayController.TunnelPolicy),
                  })
         {
             var own = Regex.Match(Html(page), """http-equiv="Content-Security-Policy"\s+content="([^"]+)""").Groups[1].Value;

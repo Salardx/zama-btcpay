@@ -30,6 +30,9 @@ const FLOWS = {
   delegation: 'Merchant page: checking the delegation, one chain read',
   listing: "Merchant page: a day's payments, twenty log reads or more, and the blocks that the node has dropped",
   'list amounts': 'Merchant page: decrypting the list, chain and relayer',
+  total: "Merchant page: decrypting the month's total, chain and relayer",
+  proof: "Merchant page: a proof about that total: the wallet's signed transaction, its block and its receipt",
+  answer: "Proof page: the proof's receipt and block from the chain, and decrypting its answer, chain and relayer",
   'newest block, the server': 'Server: the newest block',
   'payment logs, the server': 'Server: payment logs of 5,000 blocks',
   'amount, the server': "Server: decrypting a payment's amount, chain and relayer, the try that succeeded",
@@ -46,6 +49,7 @@ const PLACES = [
   { where: 'the pay page', ways: [XHR, SOCKET] },
   { where: "Zama's encryption worker", ways: [XHR, SOCKET] },
   { where: 'the merchant page', ways: [XHR, SOCKET] },
+  { where: 'the proof page', ways: [XHR, SOCKET] },
   // The direct route has no such frame. Its WebSockets may go to any host, since anyone can run a gateway of Nym's.
   { where: "the tunnel's frame", ways: [XHR], hasControl: false },
 ];
@@ -210,15 +214,20 @@ export function render(direct, nym, runUrl) {
   const found = checks(direct, nym);
   const passed = found.every((check) => check.passed);
   const failed = found.filter((check) => !check.passed).length;
-  const payments = [direct, nym].map((route) =>
-    route.payments.map((tx, index) => `[${index + 1}](${EXPLORER}/tx/${tx})`).join(', '),
+  const links = (all) => all.map((tx, index) => `[${index + 1}](${EXPLORER}/tx/${tx})`).join(', ');
+  const [payments, proofs] = ['payments', 'proofs'].map(
+    (what) => `direct ${links(direct[what])}; through Nym ${links(nym[what])}`,
   );
   const machine = nym.onActions ? 'on a GitHub Actions runner' : 'on a machine outside GitHub Actions';
   const where = runUrl ? `[${machine}](${runUrl})` : machine;
   const lines = [
     `Measured ${where} on ${nym.startedAt.slice(0, 10)}: ${count(direct.rounds, 'round')} on the direct route, then ${nym.rounds} through`,
     'Nym on the same machine. Each round is a real payment on BSC testnet, decrypted by the helper and listed by the',
-    `merchant page. The payments, on BscScan: direct ${payments[0]}; through Nym ${payments[1]}.`,
+    'merchant page. Then the store proves on chain that it was paid at least 1 cUSDC this month, and the proof page shows',
+    'the answer. On BscScan:',
+    '',
+    `- the payments: ${payments}`,
+    `- the proofs: ${proofs}`,
     '',
     ...failures(direct, 'the direct route'),
     ...failures(nym, 'the route through Nym'),

@@ -1,8 +1,9 @@
 name: Live demo
 
-# Builds the demo store, the pay page and the merchant page (web/) and publishes them on GitHub Pages, where they talk
+# Builds the demo store and the pay, merchant and proof pages (web/) and publishes them on GitHub Pages, where they talk
 # to BNB Smart Chain testnet from the visitor's browser, directly or through Nym's mixnet (the pages share the helper's
-# tunnel code, helper/src/nym/). The build reads the checkout contract's address from
+# tunnel code, helper/src/nym/). This is the build that brings its own test wallets along, `npm run build:demo`: the
+# plugin embeds the other one, which knows none. The build reads the checkout contract's address from
 # contracts/ignition/deployments/chain-97. The site also carries the demo videos' page (video/page/) at video/, with the
 # videos, their posters and chapters taken from the latest successful "Demo video" run started from the Actions page on
 # main (never a pull request's run), so no video ever enters web/ (the plugin embeds web/dist). Such a recording
@@ -55,7 +56,7 @@ jobs:
       - name: Install
         run: npm ci
       - name: Build
-        run: npm run build
+        run: npm run build:demo
       - name: Assemble the site, with the latest demo videos
         working-directory: .
         env:

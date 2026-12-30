@@ -203,7 +203,7 @@ public partial class ListenerTests
     static Func<long, DateTimeOffset?> Chain(long head, DateTimeOffset headTime, long oldest = 0) =>
         block => block < oldest ? null : headTime - TimeSpan.FromSeconds((head - block) * 0.45);
 
-    static readonly ZamaSettings Settings = ZamaSettings.BscTestnet();
+    static readonly ZamaSettings Settings = ZamaSettings.BscTestnet() with { Checkout = Checkout };
 
     sealed record Rig(ZamaListener Listener, Node Node, FakeClock Clock, ZamaWatch Watch, ZamaStatus Status, FakePayments Payments, FakeSettings Settings, FakeLog Log);
 

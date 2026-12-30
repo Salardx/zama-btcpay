@@ -6,7 +6,7 @@
 //   DEMO_POSTGRES=Host=127.0.0.1;Port=5432;Username=postgres   (a user that may create databases; required)
 //   DEMO_PORT=14142                                              (optional)
 //   ZAMA_HELPER_URL, ZAMA_HELPER_TOKEN                           (the decryption helper; without it no invoice offers cUSDC)
-//   ZAMA_ROUTE, ZAMA_JSONRPC_URI, ZAMA_CHECKOUT_CONTRACT, ZAMA_CONFIRMATIONS (optional, as in the README)
+//   ZAMA_ROUTE, ZAMA_JSONRPC_URI, ZAMA_CONFIRMATIONS             (optional, as in the README)
 //
 // Stop it with Ctrl+C; the database it created is left behind for inspection.
 using System.Reflection;
@@ -57,7 +57,7 @@ var config = new Dictionary<string, string?>
     ["DEBUG_PLUGINS"] = typeof(ZamaPlugin).Assembly.Location,
 };
 // The plugin's own settings pass through from the environment.
-foreach (var setting in new[] { "ZAMA_HELPER_URL", "ZAMA_HELPER_TOKEN", "ZAMA_ROUTE", "ZAMA_JSONRPC_URI", "ZAMA_CHECKOUT_CONTRACT", "ZAMA_CONFIRMATIONS" })
+foreach (var setting in new[] { "ZAMA_HELPER_URL", "ZAMA_HELPER_TOKEN", "ZAMA_ROUTE", "ZAMA_JSONRPC_URI", "ZAMA_CONFIRMATIONS" })
     if (Environment.GetEnvironmentVariable(setting) is { Length: > 0 } value)
         config[setting] = value;
 

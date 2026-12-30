@@ -18,7 +18,7 @@ public class SettingsTests
         var settings = Read(ChainName.Testnet);
         Assert.Null(settings.Problem);
         Assert.Equal(97, settings.ChainId);
-        Assert.Equal("0x64893fc6404b9ca5c9878b9d23eb9eabad4aadae", settings.Checkout);
+        Assert.Equal("0x1b852693855373d43d2c0e169e37d6ad88e44855", settings.Checkout);
         Assert.Equal("0xbd875fbc6048461f703691793049da082cef9e78", settings.Token);
         Assert.Equal(new Uri("http://127.0.0.1:8790/"), settings.HelperUri);
         Assert.Null(settings.HelperToken);
@@ -36,14 +36,12 @@ public class SettingsTests
     {
         var settings = Read(ChainName.Testnet,
             ("ZAMA_JSONRPC_URI", "https://node.example/rpc"),
-            ("ZAMA_CHECKOUT_CONTRACT", "0x8EB07ABf793505F38Adba6302E021AACd4815dBd"),
             ("ZAMA_CONFIRMATIONS", "12"),
             ("ZAMA_HELPER_URL", "http://helper:8790/zama"),
             ("ZAMA_HELPER_TOKEN", " secret "));
         Assert.Null(settings.Problem);
         // A node of the owner's own is the only one asked.
         Assert.Equal((new Uri("https://node.example/rpc"), new Uri("https://node.example/rpc")), (settings.RpcUri, settings.BlocksRpcUri));
-        Assert.Equal("0x8eb07abf793505f38adba6302e021aacd4815dbd", settings.Checkout);
         Assert.Equal(12, settings.Confirmations);
         // A trailing slash, so that the helper's routes go under its path.
         Assert.Equal(new Uri("http://helper:8790/zama/v1/info"), new Uri(settings.HelperUri!, "v1/info"));
@@ -55,12 +53,10 @@ public class SettingsTests
     {
         var problem = Read(ChainName.Testnet,
             ("ZAMA_JSONRPC_URI", "ftp://node.example"),
-            ("ZAMA_CHECKOUT_CONTRACT", "0x1234"),
             ("ZAMA_CONFIRMATIONS", "0"),
             ("ZAMA_HELPER_URL", "helper")).Problem;
         Assert.NotNull(problem);
         Assert.Contains("ZAMA_JSONRPC_URI", problem);
-        Assert.Contains("ZAMA_CHECKOUT_CONTRACT", problem);
         Assert.Contains("ZAMA_CONFIRMATIONS", problem);
         Assert.Contains("ZAMA_HELPER_URL", problem);
     }

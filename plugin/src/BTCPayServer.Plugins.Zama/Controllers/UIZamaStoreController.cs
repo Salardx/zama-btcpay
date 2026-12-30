@@ -32,6 +32,8 @@ public sealed class ZamaStoreViewModel : ZamaStoreInput
     public DelegationState? Delegation { get; init; }
     /// <summary>The merchant page, set to delegate from the store's address to the helper's key; null until both are known.</summary>
     public string? DelegateLink { get; init; }
+    /// <summary>The merchant page, for the store's totals of each month; null without a saved address.</summary>
+    public string? BooksLink { get; init; }
     public ZamaListenerStatus? Listener { get; init; }
     /// <summary>The helper's tunnel through Nym's mixnet; null without that route, or while the helper does not answer.</summary>
     public NymTunnel? Tunnel { get; init; }
@@ -63,16 +65,15 @@ public sealed class UIZamaStoreController(
         var (helper, helperProblem) = await delegations.GetHelperAsync(cancellationToken, fresh: settings.ThroughNym);
         DelegationState? delegation = null;
         string? delegateLink = null;
+        string? booksLink = null;
         if (EvmFormat.TryNormalizeAddress(config?.MerchantAddress, out var merchant))
         {
             // The page is where a merchant comes back to after delegating: it reads the chain anew.
             delegation = await delegations.CheckAsync(merchant, cancellationToken, fresh: true);
+            booksLink = Url.Content($"~/{ZamaSettings.PagesPath}/{settings.MerchantPage}")
+                        + QueryString.Create("merchant", EvmFormat.ToChecksumAddress(merchant)).ToUriComponent();
             if (helper is not null)
-                delegateLink = Url.Content($"~/{ZamaSettings.PagesPath}/{settings.MerchantPage}") + QueryString.Create(new Dictionary<string, string?>
-                {
-                    ["merchant"] = EvmFormat.ToChecksumAddress(merchant),
-                    ["delegate"] = EvmFormat.ToChecksumAddress(helper.Delegate),
-                }).ToUriComponent();
+                delegateLink = $"{booksLink}&delegate={EvmFormat.ToChecksumAddress(helper.Delegate)}";
         }
         return View(new ZamaStoreViewModel
         {
@@ -84,6 +85,7 @@ public sealed class UIZamaStoreController(
             HelperProblem = helperProblem,
             Delegation = delegation,
             DelegateLink = delegateLink,
+            BooksLink = booksLink,
             Listener = status.Current,
             Tunnel = helper?.Tunnel,
         });

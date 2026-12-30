@@ -5,8 +5,9 @@ name: Demo video
 # customer's payment and the merchant view on BNB Smart Chain testnet, with Zama's relayer. The second job records a
 # payment on the route through Nym's mixnet. Unlike the build workflow, this one uses a real testnet and holds keys:
 # the customer's (the EVM_DEMO_PAYER_KEY secret, a BNB Smart Chain testnet key holding at least 0.004 tBNB, testnet money
-# only) and two made for each recording and dropped with it: the store's, inside the recorder, which receives the test
-# payment and a little tBNB for its delegation, and the helper's, which holds nothing.
+# only) and the helper's, made for each recording and dropped with it, which holds nothing. The store of the first video
+# is the demo site's, whose key is public; that of the second has a key made inside the recorder and dropped with it.
+# Both receive the test payment, and a little tBNB for their delegation.
 #
 # On demand only, since every run spends a little tBNB. Each video, its chapters, the screenshots and the logs are kept
 # as an artifact, zama-btcpay-video and zama-btcpay-video-nym; the unedited recordings under the same names with -raw.

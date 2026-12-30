@@ -1,4 +1,4 @@
-import { getAddress, type Address } from 'viem';
+import { getAddress, type Address, type Hash } from 'viem';
 
 // Filled in at build time from contracts/ignition/deployments/chain-97 (see vite.config.ts).
 declare const __CHECKOUT_ADDRESS__: string | null;
@@ -21,8 +21,11 @@ export const CHECKOUT: Address | undefined =
 /** The block it was deployed in: the merchant page reads payments from there. */
 export const CHECKOUT_BLOCK: bigint | undefined = __CHECKOUT_BLOCK__ === null ? undefined : BigInt(__CHECKOUT_BLOCK__);
 
-/** The demo store's receiving address. */
-export const DEMO_MERCHANT: Address = '0x8EB07ABf793505F38Adba6302E021AACd4815dBd';
+/** The demo store's receiving address. Its key is public: demo-wallets.ts makes it. */
+export const DEMO_MERCHANT: Address = '0x174506eb85F75BEf489cD080DB89E325766Be570';
+
+/** The transaction in which the demo store proved something about its sales, for the store page to link to. */
+export const DEMO_PROOF: Hash = '0xe3a643bca4e4a1a8e1994d19035d3beefd9e9be2da5631efcf46918b0b0dd826';
 
 /** Blocks per eth_getLogs request (0.45 s blocks: 75 minutes): the most that node answers. */
 export const LOG_CHUNK = 10_000n;

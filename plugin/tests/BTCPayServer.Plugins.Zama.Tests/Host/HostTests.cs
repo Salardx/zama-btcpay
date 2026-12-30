@@ -149,7 +149,7 @@ public class HostTests
             var reference = method.AdditionalData?["invoiceRef"]?.Value<string>() ?? "";
             Assert.Matches("^0x[0-9a-f]{64}$", reference);
             Assert.Equal(testnet.Checkout, method.AdditionalData?["checkout"]?.Value<string>());
-            Assert.StartsWith($"{address}/{ZamaSettings.PagesPath}/{testnet.PayPage}?merchant={Merchant}&amount=12.5&ref={reference}&checkout={testnet.Checkout}&",
+            Assert.StartsWith($"{address}/{ZamaSettings.PagesPath}/{testnet.PayPage}?merchant={Merchant}&amount=12.5&ref={reference}&",
                 method.PaymentLink);
 
             // The checkout shows no address, since a plain transfer to it carries no reference; its QR code and its button
@@ -278,6 +278,7 @@ public class HostTests
                 Assert.Contains($"value=\"{Merchant}\"", storePage);
                 Assert.Contains(HelperKey, storePage, StringComparison.OrdinalIgnoreCase);
                 Assert.Contains("with no end date", storePage);
+                Assert.Contains($"id=\"BooksLink\" href=\"/{ZamaSettings.PagesPath}/{testnet.MerchantPage}?merchant={Merchant}\"", storePage);
                 Assert.Contains("1 payment(s) found on chain wait for their amount to be decrypted", storePage);
                 if (throughNym)
                     Assert.Contains($"The node and the relayer see its exit, {FakeHelper.Exit}.", storePage);

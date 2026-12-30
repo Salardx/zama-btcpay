@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="./icon.svg" />
     <title>Merchant view · Confidential checkout</title>
     <script type="module" src="./src/merchant.ts"></script>
   </head>
@@ -18,8 +19,9 @@
       <section class="card">
         <h1>Merchant view</h1>
         <p>
-          Anyone can list a merchant's payments: the chain shows who paid whom and for which invoice, never how much.
-          Only the merchant, or a key the merchant delegates to, can turn the amounts into numbers.
+          Anyone can list a merchant's payments: the chain shows who paid whom, and a random reference for the invoice,
+          never how much. Only the payer, the merchant and a key that the merchant delegates to can turn an amount into
+          a number.
         </p>
         <form id="lookup" class="row">
           <label class="grow">
@@ -63,11 +65,74 @@
       </section>
 
       <section class="card">
+        <h2>The store's books</h2>
+        <p>
+          The checkout contract adds each payment to the store's total of the month. It does so on the encrypted
+          amounts: no number shows on the way, to the contract or to anyone. The store decrypts one total instead of
+          every payment.
+        </p>
+        <table id="months" hidden>
+          <thead>
+            <tr>
+              <th>Month</th>
+              <th>Paid to the store</th>
+            </tr>
+          </thead>
+          <tbody id="month-rows"></tbody>
+        </table>
+        <div class="row">
+          <button id="decrypt-totals" type="button" class="primary" disabled>Decrypt the totals</button>
+        </div>
+        <p id="books-status" class="status" role="status"></p>
+
+        <div id="statements" hidden>
+          <h2>Tell others just enough</h2>
+          <div class="row">
+            <label>
+              From
+              <select id="first-month"></select>
+            </label>
+            <label>
+              To
+              <select id="last-month"></select>
+            </label>
+          </div>
+          <h3>Prove a minimum to everyone</h3>
+          <p class="hint">
+            The contract compares the encrypted sum of these months with your number, and everyone can read the answer:
+            yes or no, nothing else. It stays for good. Several answers close to each other give the sum away.
+          </p>
+          <div class="row">
+            <label class="grow">
+              Paid at least, in cUSDC
+              <input id="at-least" inputmode="decimal" autocomplete="off" placeholder="1000" />
+            </label>
+            <button id="prove" type="button" class="primary" disabled>Prove it</button>
+          </div>
+          <h3>Show the sum to one reader</h3>
+          <p class="hint">
+            Your accountant, say, or a bank. That address can decrypt the sum of these months as it is now, and nothing
+            that comes in later. You cannot take it back. The sum of a single payment is that payment, and two sums give
+            away what was paid between them.
+          </p>
+          <div class="row">
+            <label class="grow">
+              The reader's address
+              <input id="reader" autocomplete="off" spellcheck="false" placeholder="0x…" />
+            </label>
+            <button id="share" type="button" class="secondary" disabled>Show the sum</button>
+          </div>
+          <p id="statement-status" class="status" role="status"></p>
+        </div>
+      </section>
+
+      <section class="card">
         <h2>Let your BTCPay Server read your payments</h2>
         <p>
           The BTCPay plugin's helper has a key of its own that holds nothing. Delegating decryption to it lets your
-          server settle invoices by reading the amounts paid to you in cUSDC. It cannot move your tokens, and you can
-          let the delegation expire.
+          server read every cUSDC amount that this address can: what you are paid, which settles your invoices, but also
+          what you send and your balance. So use an address for this store alone. The key can never move your tokens,
+          and its right to read ends on the date that you choose, or when you end it here.
         </p>
         <div class="row">
           <label class="grow">
@@ -86,6 +151,7 @@
         <div class="row">
           <button id="check" type="button" class="secondary">Check</button>
           <button id="delegate" type="button" class="primary" disabled>Delegate</button>
+          <button id="revoke" type="button" class="secondary" disabled>End it now</button>
         </div>
         <p id="delegate-status" class="status" role="status"></p>
       </section>

@@ -14,9 +14,9 @@ public sealed record DelegationState(bool Active, string? Delegate, DateTimeOffs
 /// <summary>
 /// Reads a merchant's delegation from Zama's ACL contract on chain: <c>getUserDecryptionDelegationExpirationDate
 /// (merchant, helper's key, token)</c>. The merchant grants it once from their wallet, on the plugin's merchant page; it
-/// lets the helper decrypt the amounts paid to the merchant in that token, and nothing else. Answers are kept for a
-/// minute, and the helper's key for five. A check takes <see cref="CheckTimeout"/> at most: every new invoice of the
-/// store waits for it, whatever payment method the customer picks.
+/// lets the helper decrypt every amount of that token that the merchant can, the balance among them, and nothing else.
+/// Answers are kept for a minute, and the helper's key for five. A check takes <see cref="CheckTimeout"/> at most: every
+/// new invoice of the store waits for it, whatever payment method the customer picks.
 /// </summary>
 public sealed class DelegationChecker(ZamaSettings settings, HelperClient helper, EvmRpcClient rpc, TimeProvider clock)
 {

@@ -2,29 +2,39 @@
 import type { NymStatus } from '../../helper/src/nym/route.ts';
 
 const WALLET_NODE = 'https://github.com/Salardx/zama-btcpay/blob/main/ROUTING.md#the-wallet-node';
+const PUBLIC_NODE = 'a public node of BNB Smart Chain (publicnode.com)';
+const BNB_CHAINS_NODE = "BNB Chain's own node (bnbchain.org)";
 /** What each page asks through the mixnet. */
 const FLOWS = {
   pay: [
-    "balances, approvals, receipts and this invoice's payments, from BNB Smart Chain's node",
+    `balances, approvals, receipts and this invoice's payments, from ${PUBLIC_NODE}`,
     "the encrypted amount with its proof, and decryption, with Zama's relayer",
     "the check of Zama's key, on Ethereum's test network",
   ],
   merchant: [
-    "payments and the store's delegation, from BNB Smart Chain's node",
-    "blocks with payments that it has dropped, from BNB Chain's own node",
+    `payments, the store's books and its delegation, from ${PUBLIC_NODE}`,
+    `blocks with payments that it has dropped, from ${BNB_CHAINS_NODE}`,
+    "decryption, with Zama's relayer",
+  ],
+  proof: [
+    `the store's transaction and its block, from ${BNB_CHAINS_NODE}`,
+    `who may decrypt, from ${PUBLIC_NODE}`,
     "decryption, with Zama's relayer",
   ],
 };
 /** And every tunnel. */
 const SETUP = "the lookups of these names, and an echo service, which tells the exit's address";
 const DIRECT = [
+  'a wallet of your own, which asks the node in its own settings and sends what it has signed there',
+  'what such a wallet tells its maker: MetaMask has each payment checked there before you confirm it, unless you switch that off',
   'this page and its files, from the server it came from',
   "Nym's directory and entry gateway, where the mixnet begins",
-  'your wallet, which sends what it has signed by way of the node in its own settings',
   'links to the block explorer, if you follow one',
 ];
 
 export type RoutedPage = keyof typeof FLOWS;
+/** Whoever reads what a store proves or shows sends nothing to the chain. */
+const hasPayments = (page: RoutedPage) => page !== 'proof';
 
 /** The route card of a page that asks the chain's node and the relayer directly. */
 export function showDirectRoute(): void {
@@ -40,15 +50,15 @@ export function showNymRoute(page: RoutedPage, { state, exit, tunnels, lastProbl
   if (state === 'ready') {
     const seen = exit === null ? 'the exit of the mixnet' : `the exit ${exit}`;
     lines.push(
-      `This page goes through Nym's mixnet: BNB Smart Chain's node and Zama's relayer see ${seen}, not this device. `,
-      'Your wallet has a connection of its own for what it sends.',
+      `This page goes through Nym's mixnet: BNB Smart Chain's node and Zama's relayer see ${seen}, not this device.`,
     );
+    if (hasPayments(page)) lines.push(' A wallet of your own has a connection of its own for what it sends.');
   } else {
     lines.push(
       tunnels > 1 && lastProblem !== null
         ? `That tunnel gave out (${lastProblem}). Setting up another through Nym's mixnet…`
-        : "Setting up a tunnel through Nym's mixnet… That takes some twenty seconds, or up to a minute when an exit " +
-            'gives no answer. Connect your wallet meanwhile.',
+        : "Setting up a tunnel through Nym's mixnet… That takes some twenty seconds, or a minute or two when an " +
+            `exit gives no answer.${hasPayments(page) ? ' Connect your wallet meanwhile.' : ''}`,
     );
   }
   if (refused.length > 0) {
@@ -106,7 +116,11 @@ function flows(page: RoutedPage): HTMLDetailsElement {
   node.target = '_blank';
   node.rel = 'noopener noreferrer';
   const note = document.createElement('p');
-  note.append('A wallet can go through the mixnet as well, by way of a small program on the same machine: ', node, '.');
+  note.append(
+    'A wallet can go through the mixnet as well, by way of a small program on the same machine: ',
+    node,
+    '. The same page says which settings of MetaMask keep your account and the payment from its maker.',
+  );
   details.append(note);
   return details;
 }
@@ -119,7 +133,7 @@ function otherPage(text: string): HTMLAnchorElement {
   return a;
 }
 
-/** pay.html or merchant.html for pay-nym.html or merchant-nym.html, and the other way round; the rest stays as it is. */
+/** pay.html for pay-nym.html, and the other way round, with every page that has both; the rest stays as it is. */
 export function routedHref(href: string): string {
   const url = new URL(href);
   url.pathname = url.pathname.replace(/(-nym)?\.html$/, (_, nym: string | undefined) => (nym ? '.html' : '-nym.html'));

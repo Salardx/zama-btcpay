@@ -45,10 +45,10 @@ const NYM_PAGE_POLICY =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src blob:; connect-src 'self' data: blob:; " +
   "img-src 'self' data:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'";
 
-/** Makes pay-nym.html and merchant-nym.html from the direct pages: the same page, that policy, and src/nym/ as script. */
+/** Makes pay-nym.html and its like from the direct pages: the same page, that policy, and src/nym/ as script. */
 function nymPages(): Plugin {
   const root = fileURLToPath(new URL('./', import.meta.url));
-  const names = ['pay', 'merchant'];
+  const names = ['pay', 'merchant', 'proof'];
   const sourceOf = (id: string) => names.find((name) => basename(id) === `${name}-nym.html`);
   const replaceOnce = (text: string, from: string, to: string) => {
     if (text.split(from).length !== 2) throw new Error(`Not exactly once in the page: ${from}`);
@@ -72,13 +72,15 @@ function nymPages(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   // Relative links, so the pages work from any folder (GitHub Pages serves them under the repository's name).
   base: './',
   plugins: [nymPages()],
   define: {
     __CHECKOUT_ADDRESS__: JSON.stringify(address),
     __CHECKOUT_BLOCK__: JSON.stringify(block),
+    // The demo site's wallets, whose keys are public, are in no other build.
+    __DEMO_SITE__: JSON.stringify(mode === 'demo'),
   },
   build: {
     target: 'es2022',
@@ -88,8 +90,12 @@ export default defineConfig({
     // does Nym's client: 18 MB, 6.5 MB of it on the wire, loaded by nym-tunnel.html alone.
     chunkSizeWarningLimit: 19_000,
     rolldownOptions: {
-      input: ['index.html', 'pay.html', 'merchant.html', 'pay-nym.html', 'merchant-nym.html', 'nym-tunnel.html'],
+      input: [
+        'index.html',
+        ...['pay', 'merchant', 'proof'].flatMap((page) => [`${page}.html`, `${page}-nym.html`]),
+        'nym-tunnel.html',
+      ],
     },
   },
   worker: { format: 'es' },
-});
+}));

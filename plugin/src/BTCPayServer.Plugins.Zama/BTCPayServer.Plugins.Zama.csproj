@@ -10,7 +10,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>BTCPayServer.Plugins.Zama</RootNamespace>
     <Product>Confidential cUSDC Payments (Zama)</Product>
-    <Description>Take Zama's confidential USDC on BNB Smart Chain: the customer's browser encrypts the amount, the chain shows who paid which invoice but never how much, and your server reads the amount with a key that can decrypt and never spend. Testnet preview.</Description>
+    <Description>Take Zama's confidential USDC on BNB Smart Chain: the customer's browser encrypts the amount, the chain shows who paid whom but never how much, and your server reads the amount with a key that can decrypt and never spend. Testnet preview.</Description>
     <Version>0.1.0</Version>
     <Authors>Salardx</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -22,9 +22,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\cusdc.svg" LogicalName="BTCPayServer.Plugins.Zama.cusdc.svg" />
-    <!-- The pay and merchant pages from ../web, served by UIZamaPayController, each also in the form that goes through
-         Nym's mixnet, with the frame of its tunnel. The demo store's own page stays out. -->
-    <EmbeddedResource Include="$(ZamaWebDist)pay*.html;$(ZamaWebDist)merchant*.html;$(ZamaWebDist)nym-tunnel.html" LogicalName="ZamaWeb/%(Filename)%(Extension)" />
+    <!-- The pay, merchant and proof pages from ../web, served by UIZamaPayController, each also in the form that goes
+         through Nym's mixnet, with the frame of its tunnel. The demo store's own page stays out. -->
+    <EmbeddedResource Include="$(ZamaWebDist)pay*.html;$(ZamaWebDist)merchant*.html;$(ZamaWebDist)proof*.html;$(ZamaWebDist)nym-tunnel.html" LogicalName="ZamaWeb/%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(ZamaWebDist)assets\**\*" LogicalName="ZamaWeb/assets/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- Referencing BTCPay Server must not copy any of its artifacts into the published plugin. -->
     <ProjectReference Include="$(BTCPayServerDir)BTCPayServer\BTCPayServer.csproj">

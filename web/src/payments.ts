@@ -2,18 +2,16 @@ import { BaseError, getAddress, parseEventLogs, type Address, type Hex, type Pub
 
 import { checkoutAbi } from './abi.ts';
 import { logsInBlock } from './block-logs.ts';
+import type { EncryptedAmount } from './decrypted.ts';
 import { readRanges, workThrough } from './ranges.ts';
 import { patiently } from './retry.ts';
 
-export interface Payment {
+export interface Payment extends EncryptedAmount {
   readonly block: bigint;
   readonly tx: Hex;
   readonly ref: Hex;
   readonly payer: Address;
   readonly token: Address;
-  readonly amount: Hex;
-  /** The amount in token units, once decrypted. */
-  clear?: bigint;
 }
 
 interface PaymentsQuery {

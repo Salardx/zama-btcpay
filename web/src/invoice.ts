@@ -15,11 +15,14 @@ export interface Invoice {
   readonly amount: bigint;
   /** The merchant's 32-byte reference for the invoice, which the payment carries on chain. */
   readonly ref: Hex;
-  /** The ConfidentialCheckout contract to pay through. */
+  /**
+   * The ConfidentialCheckout contract to pay through. The pages know it from their build, and no link can name another:
+   * for an hour it may move all of the customer's cUSDC.
+   */
   readonly checkout: Address;
   /** What is being paid for, shown to the payer as text. */
   readonly label: string | undefined;
-  /** Where the "back to the store" link goes: an http(s) URL only. */
+  /** Where the "back to the store" link goes: only to the host that the page is on. */
   readonly returnUrl: string | undefined;
 }
 
@@ -83,8 +86,10 @@ export function linkParameters({ search, hash }: Pick<Location, 'search' | 'hash
   return query.has('merchant') ? query : new URLSearchParams(hash.slice(1));
 }
 
-/** Reads an invoice from what its link carries. `defaultCheckout` applies when the link names none. */
-export function parseInvoice(params: URLSearchParams, defaultCheckout: Address | undefined): Parsed<Invoice> {
+/** Reads an invoice from what its link carries, for a page on `host` that was built for the contract `checkout`. */
+export function parseInvoice(params: URLSearchParams, checkout: Address | undefined, host: string): Parsed<Invoice> {
+  if (checkout === undefined) return { ok: false, error: 'No checkout contract is set for this network yet.' };
+
   const merchant = params.get('merchant') ?? '';
   if (!isAddress(merchant, { strict: false })) return { ok: false, error: 'The link names no valid merchant address.' };
 
@@ -96,15 +101,10 @@ export function parseInvoice(params: URLSearchParams, defaultCheckout: Address |
     return { ok: false, error: 'The link names no valid invoice reference (32 bytes in hex).' };
   }
 
-  const checkoutText = params.get('checkout') ?? defaultCheckout ?? '';
-  if (!isAddress(checkoutText, { strict: false })) {
-    return { ok: false, error: 'No checkout contract is set for this network yet.' };
-  }
-
   const labelText = params.get('label')?.trim().slice(0, 120);
   const label = labelText === undefined || labelText === '' ? undefined : labelText;
   const returnText = params.get('return') ?? undefined;
-  const returnUrl = returnText !== undefined && isHttpUrl(returnText) ? returnText : undefined;
+  const returnUrl = returnText !== undefined && isOn(host, returnText) ? returnText : undefined;
 
   return {
     ok: true,
@@ -112,7 +112,7 @@ export function parseInvoice(params: URLSearchParams, defaultCheckout: Address |
       merchant: getAddress(merchant),
       amount,
       ref: ref.toLowerCase() as Hex,
-      checkout: getAddress(checkoutText),
+      checkout,
       label,
       returnUrl,
     },
@@ -120,23 +120,20 @@ export function parseInvoice(params: URLSearchParams, defaultCheckout: Address |
 }
 
 /** The demo store's link to the checkout page for an invoice, relative to `page` (for example "pay.html"). */
-export function invoiceUrl(page: string, invoice: Invoice): string {
+export function invoiceUrl(page: string, invoice: Omit<Invoice, 'checkout'>): string {
   const params = new URLSearchParams({
     merchant: invoice.merchant,
     amount: formatUnits(invoice.amount, DECIMALS),
     ref: invoice.ref,
-    checkout: invoice.checkout,
   });
   if (invoice.label !== undefined) params.set('label', invoice.label);
   if (invoice.returnUrl !== undefined) params.set('return', invoice.returnUrl);
   return `${page}#${params.toString()}`;
 }
 
-function isHttpUrl(text: string): boolean {
-  try {
-    const url = new URL(text);
-    return url.protocol === 'https:' || url.protocol === 'http:';
-  } catch {
-    return false;
-  }
+/** Whether `text` is an http(s) address on `host`. */
+function isOn(host: string, text: string): boolean {
+  if (!URL.canParse(text)) return false;
+  const url = new URL(text);
+  return (url.protocol === 'https:' || url.protocol === 'http:') && url.host === host;
 }

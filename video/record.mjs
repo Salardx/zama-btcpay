@@ -1,7 +1,8 @@
 // Records the demo video in a real browser: BTCPay Server with the cUSDC plugin (DemoHost), the store's delegation, a
-// customer's confidential payment on BNB Smart Chain testnet, the invoice settling, and what anyone sees of the store's
-// payments against what the store sees. Title cards (cards.html) and captions are part of the recording; assemble.mjs
-// then cuts the page loads, plays the waits for the chain and Zama's services faster, and encodes the MP4.
+// customer's confidential payment on BNB Smart Chain testnet, the invoice settling, what anyone sees of the store's
+// payments against what the store sees, and what the store proves of its sales. The store is the demo site's: it has
+// some to prove. Title cards (cards.html) and captions are part of the recording; assemble.mjs then cuts the page loads,
+// plays the waits for the chain and Zama's services faster, and encodes the MP4.
 //
 // recorder.mjs says what it needs and what it writes.
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -35,6 +36,10 @@ import {
   waiting,
   wallet,
 } from './recorder.mjs';
+import { demoKey } from './wallet.mjs';
+
+/** In cUSDC. The demo store was paid more than that in its first month, December 2026. */
+const AT_LEAST = '500';
 
 /**
  * The pay page's mint or shield step has ended: the page takes clicks again. Which step comes next is the caller's
@@ -51,11 +56,11 @@ function stepDone(button, timeoutMs) {
   });
 }
 
-await record('demo', async (storeId) => {
+async function story(storeId) {
   chapter('Why the amounts must stay private');
-  await card('title', 5_000);
-  await card('problem', 7_000);
-  await card('idea', 8_000);
+  await card('title', 4_500);
+  await card('problem', 6_500);
+  await card('idea', 7_500);
 
   chapter('The store lets its server read, not spend');
   const storePage = `${base}/stores/${storeId}/zama`;
@@ -65,7 +70,7 @@ await record('demo', async (storeId) => {
   });
   await say(
     'A store on BTCPay Server with the cUSDC plugin. Its receiving address is set, but cUSDC stays off until the ' +
-      'store lets this server read the amounts paid to it.',
+      'store lets this server read its cUSDC amounts.',
   );
   await point(page.locator('#DelegationStatus'));
   await settle(1_000);
@@ -213,11 +218,11 @@ await record('demo', async (storeId) => {
     await page.locator('#list-button').waitFor();
   });
   await say(
-    "Anyone can list the store's payments from the chain: who paid, in which block, and a reference only the store " +
-      'can match to an invoice. The amounts stay encrypted.',
+    "Anyone can list the store's payments from the chain: who paid, in which block, and a reference of random digits. " +
+      'The amounts stay encrypted.',
   );
   await point(page.locator('#days'));
-  await page.locator('#days').selectOption('1');
+  await page.locator('#days').selectOption('7');
   await tap(page.locator('#list-button'));
   await waiting('Reading the chain', () => expectStatus('list-status', ' since block ', 300_000));
   await point(page.locator('#payments'));
@@ -243,7 +248,56 @@ await record('demo', async (storeId) => {
   await settle(1_500);
   await shot('merchant-decrypted');
 
+  chapter('The store proves its sales, not the number');
+  await say(
+    "The contract has added each payment to the store's total of the month, encrypted all along. The store decrypts " +
+      'one number.',
+  );
+  await tap(page.locator('#decrypt-totals'));
+  await waiting('Decrypting', () =>
+    poll("the month's total", 300_000, async () => {
+      const line = await status('books-status');
+      if (line?.error && line.text !== '') throw new Error(`#books-status: ${line.text}`);
+      const totals = await read(() => document.getElementById('month-rows')?.textContent ?? '');
+      return totals?.includes('cUSDC') && !totals.includes('encrypted') ? totals : undefined;
+    }),
+  );
+  await point(page.locator('#month-rows tr').first());
+  await settle(800);
+  await shot('totals');
+
+  for (const id of ['first-month', 'last-month']) await page.locator(`#${id}`).selectOption({ index: 0 });
+  await say(
+    `The landlord asks whether the shop earns enough. The contract compares the encrypted sum with ${AT_LEAST}, and ` +
+      'opens the answer alone.',
+  );
+  await point(page.locator('#at-least'));
+  await page.locator('#at-least').fill(AT_LEAST);
+  await tap(page.locator('#prove'));
+  await waiting('Waiting for the block', () => expectStatus('statement-status', 'The proof is on chain', 240_000));
+  await settle(300);
+  await shot('proved');
+  const proofLink = page.locator('#statement-link');
+  const proofUrl = await proofLink.evaluate((link) => link.href);
+  await press(proofLink);
+
+  await offCamera(async () => {
+    await page.goto(proofUrl);
+    const answer = await poll('the answer', 120_000, async () => {
+      const line = await status('status');
+      if (line?.error && line.text !== '') throw new Error(`#status: ${line.text}`);
+      return (await read(() => document.getElementById('answer')?.textContent)) || undefined;
+    });
+    if (answer !== 'Yes') throw new Error(`The proof page answers ${answer}.`);
+  });
+  await say('What the landlord sees behind the link, with no wallet: yes. How much it was stays with the shop.');
+  await point(page.locator('#sentence'));
+  await settle(1_500);
+  await shot('proof');
+
   chapter('How it works');
-  await card('how', 9_000);
-  await card('closing', 7_000);
-});
+  await card('how', 8_500);
+  await card('closing', 6_000);
+}
+
+await record('demo', story, { storeKey: demoKey('store') });

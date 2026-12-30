@@ -11,7 +11,7 @@ const REFUSED = `Refused a direct connection to ${NODE}: this process goes throu
 
 const [XHR, SOCKET] = ['XMLHttpRequest', 'WebSocket'];
 const everywhere = (outcome) =>
-  ['the pay page', "Zama's encryption worker", 'the merchant page'].flatMap((where) =>
+  ['the pay page', "Zama's encryption worker", 'the merchant page', 'the proof page'].flatMap((where) =>
     [XHR, SOCKET].map((way) => ({ where, way, ...outcome })),
   );
 const refused = { refusedBy: "the page's policy (connect-src)" };
@@ -23,6 +23,7 @@ const direct = {
   wanted: 2,
   rounds: 2,
   payments: ['0xaa', '0xbb'],
+  proofs: ['0xa1', '0xb1'],
   failures: [],
   flows: { encryption: [14_000, 12_000] },
   dropped: [0, 0],
@@ -63,6 +64,7 @@ const nym = {
   route: 'nym',
   startedAt: '2026-12-30T08:10:00.000Z',
   payments: ['0xcc', '0xdd'],
+  proofs: ['0xc1', '0xd1'],
   flows: { 'tunnel, a page': [27_000, 41_000, 29_000], encryption: [31_000, 28_000] },
   dropped: [2, 4],
   addresses: { pages: ['203.0.113.7', '203.0.113.6'], wallet: '203.0.113.8', server: '203.0.113.9' },
@@ -97,7 +99,12 @@ test('passes a run in which everything went through Nym', () => {
   assert.deepEqual(failing({}), []);
   const { text, passed } = render(direct, nym, 'https://github.com/o/r/actions/runs/1');
   assert.equal(passed, true);
-  assert.match(text, /All 15 checks passed\./);
+  assert.match(text, /All 17 checks passed\./);
+  assert.match(
+    text,
+    /\n- the payments: direct \[1\]\([^)]+0xaa\), \[2\]\([^)]+0xbb\); through Nym \[1\]\([^)]+0xcc\), /,
+  );
+  assert.match(text, /\n- the proofs: direct \[1\]\([^)]+0xa1\), \[2\]\([^)]+0xb1\); through Nym \[1\]\([^)]+0xc1\), /);
   assert.match(
     text,
     /from the pay page \| the machine's own: 192\.0\.2\.1 \| Nym's exits: 203\.0\.113\.7, 203\.0\.113\.6 \| PASS/,
@@ -144,7 +151,7 @@ test('fails when anything went around the mixnet', () => {
     const names = [...nym.names, { name, times: 1 }];
     assert.equal(failing({ names }).length, 1);
     const { text } = render(direct, { ...nym, names });
-    assert.match(text, /\*\*1 of 15 checks failed\.\*\*[^]+\*\*FAIL\*\*/);
+    assert.match(text, /\*\*1 of 17 checks failed\.\*\*[^]+\*\*FAIL\*\*/);
     assert.match(text, /\| `[^`|]+` \| [^|]+ \| \d+ \| 1 \|/, name);
   }
   const { machine } = direct.addresses;

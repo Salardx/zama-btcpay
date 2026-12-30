@@ -1,7 +1,6 @@
 using System.Globalization;
 using BTCPayServer.Configuration;
 using BTCPayServer.Payments;
-using BTCPayServer.Plugins.Zama.Evm;
 using Microsoft.Extensions.Configuration;
 
 namespace BTCPayServer.Plugins.Zama;
@@ -31,7 +30,7 @@ public sealed record ZamaSettings
     /// server's owner named it.
     /// </summary>
     public required Uri BlocksRpcUri { get; init; }
-    /// <summary>The ConfidentialCheckout contract, lowercase.</summary>
+    /// <summary>The ConfidentialCheckout contract, lowercase. No setting names another one: the pages pay through the one of their build.</summary>
     public required string Checkout { get; init; }
     /// <summary>The ERC-7984 token taken, lowercase: Zama's confidential USDC.</summary>
     public required string Token { get; init; }
@@ -62,7 +61,7 @@ public sealed record ZamaSettings
     /// <summary>The page where a merchant delegates decryption.</summary>
     public string MerchantPage => ThroughNym ? "merchant-nym.html" : "merchant.html";
 
-    /// <summary>BNB Smart Chain testnet, chain 97, with the ConfidentialCheckout deployed on 22 Dec 2026 and Zama's cUSDC.</summary>
+    /// <summary>BNB Smart Chain testnet, chain 97, with the ConfidentialCheckout deployed on 30 Dec 2026 and Zama's cUSDC.</summary>
     public static ZamaSettings BscTestnet() => new()
     {
         ChainId = 97,
@@ -70,7 +69,7 @@ public sealed record ZamaSettings
         RpcUri = new Uri("https://bsc-testnet-rpc.publicnode.com"),
         // It refuses eth_getLogs.
         BlocksRpcUri = new Uri("https://bsc-testnet.bnbchain.org"),
-        Checkout = "0x64893fc6404b9ca5c9878b9d23eb9eabad4aadae",
+        Checkout = "0x1b852693855373d43d2c0e169e37d6ad88e44855",
         Token = "0xbd875fbc6048461f703691793049da082cef9e78",
         TokenDecimals = 6,
         Acl = "0x9adac873ae2f737af011f0778305cff0b220ac36",
@@ -99,13 +98,6 @@ public sealed record ZamaSettings
                 settings = settings with { RpcUri = uri, BlocksRpcUri = uri };
             else
                 problems.Add("ZAMA_JSONRPC_URI is not an http(s) URL.");
-        }
-        if (Setting("ZAMA_CHECKOUT_CONTRACT") is { } checkout)
-        {
-            if (EvmFormat.TryNormalizeAddress(checkout, out var address))
-                settings = settings with { Checkout = address };
-            else
-                problems.Add("ZAMA_CHECKOUT_CONTRACT is not an address.");
         }
         if (Setting("ZAMA_CONFIRMATIONS") is { } confirmations)
         {

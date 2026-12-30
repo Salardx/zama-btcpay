@@ -10,6 +10,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && vite build",
+    "build:demo": "npm run build -- --mode demo",
     "zama-key": "node scripts/fetch-zama-key.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",

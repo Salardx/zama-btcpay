@@ -3,8 +3,9 @@ import './style.css';
 import type { ZamaSDK } from '@zama-fhe/sdk';
 import { getAddress, isAddress, type Address } from 'viem';
 
+import { openBooks, showBooks } from './books.ts';
 import { BLOCKS_PER_DAY, CHECKOUT, CHECKOUT_BLOCK, LOG_CHUNK, TOKEN } from './config.ts';
-import { clearValue } from './decrypted.ts';
+import { decryptAmounts } from './decrypted.ts';
 import { formatAmount } from './invoice.ts';
 import { readPayments, type Payment } from './payments.ts';
 import { showDirectRoute } from './route-card.ts';
@@ -20,6 +21,7 @@ import {
   setText,
   short,
   show,
+  showError,
   txLink,
 } from './ui.ts';
 import { blocksClient, logsClient, publicClient, type Wallet } from './wallet.ts';
@@ -40,6 +42,9 @@ const aclAbi = [
   },
 ] as const;
 
+/** In seconds. A page knows no later date, so a delegation that goes on for longer has no end. */
+const LAST_DATE = 8_640_000_000_000n;
+
 /** The merchant whose payments are listed. */
 let merchant: Address | undefined;
 let payments: Payment[] = [];
@@ -47,12 +52,15 @@ let wallet: Wallet | undefined;
 let sdk: ZamaSDK | undefined;
 /** True while the list is read or decrypted: both draw it, so one waits for the other. */
 let isListBusy = false;
+/** True while the delegation is read or changed: its buttons share a line for what they say. */
+let isDelegationBusy = false;
 
 const merchantInput = byIdAs('merchant-input', HTMLInputElement);
 const listButton = byIdAs('list-button', HTMLButtonElement);
 const decryptButton = byIdAs('decrypt', HTMLButtonElement);
 const checkButton = byIdAs('check', HTMLButtonElement);
 const delegateButton = byIdAs('delegate', HTMLButtonElement);
+const revokeButton = byIdAs('revoke', HTMLButtonElement);
 
 if (pageRoute().name === 'direct') showDirectRoute();
 
@@ -67,89 +75,108 @@ if (linkedDelegate !== null && isAddress(linkedDelegate, { strict: false })) {
   byIdAs('delegate-input', HTMLInputElement).value = getAddress(linkedDelegate);
 }
 if (CHECKOUT === undefined) setText('list-status', 'The checkout contract is not deployed on this network yet.');
+updateBooks();
 // Firefox brings a button back as it was before a reload, switched off too.
 updateListButtons();
+updateDelegationButtons();
 
 byIdAs('lookup', HTMLFormElement).addEventListener('submit', (event) => {
   event.preventDefault();
   onList(listButton, 'Reading the chain…', 'list-status', async () => {
     if (CHECKOUT === undefined) throw new Error('The checkout contract is not deployed on this network yet.');
     const typed = typedMerchant();
+    updateBooks();
     payments = await recentPayments(CHECKOUT, typed, BigInt(byIdAs('days', HTMLSelectElement).value));
     merchant = typed;
     render();
   });
 });
 
-void chooseWallet('wallets', 'decrypt-status').then((connected) => {
-  wallet = connected;
-  sdk = createSdk(connected);
-  byId('wallets').replaceChildren();
-  setText('decrypt-status', `Connected: ${connected.address}`);
-  if (merchantInput.value.trim() === '') merchantInput.value = connected.address;
-  delegateButton.disabled = false;
-  updateListButtons();
-});
+chooseWallet('wallets', 'decrypt-status', ['store'])
+  .then((connected) => {
+    wallet = connected;
+    sdk = createSdk(connected);
+    byId('wallets').replaceChildren();
+    setText('decrypt-status', `Connected: ${connected.address}`);
+    if (merchantInput.value.trim() === '') {
+      merchantInput.value = connected.address;
+      updateBooks();
+    }
+    openBooks(connected, sdk);
+    updateListButtons();
+    updateDelegationButtons();
+  })
+  .catch((error: unknown) => {
+    showError('decrypt-status', error);
+  });
 
 decryptButton.addEventListener('click', () => {
   onList(decryptButton, 'Decrypting…', 'decrypt-status', async () => {
     if (sdk === undefined || wallet === undefined || merchant === undefined) return;
-    if (wallet.address !== merchant) throw new Error("Only the merchant can decrypt: connect the merchant's wallet.");
-    const readable = payments.filter((p) => p.token === TOKEN);
-    const { amountsAtOnce } = pageRoute();
-    for (let done = 0; done < readable.length; done += amountsAtOnce) {
-      if (done > 0) setText('decrypt-status', `Decrypted ${done} of ${readable.length} amounts…`);
-      const some = readable.slice(done, done + amountsAtOnce);
-      const values = await sdk.decryption.decryptValues(
-        some.map((p) => ({ encryptedValue: p.amount, contractAddress: TOKEN })),
-      );
-      for (const p of some) p.clear = clearValue(values, p.amount);
-      render();
+    if (wallet.address !== merchant) {
+      throw new Error("These are the merchant's payments: connect the merchant's wallet.");
     }
+    const readable = payments.filter((p) => p.token === TOKEN);
+    await decryptAmounts(sdk, TOKEN, readable, (done) => {
+      if (done === 0) return;
+      setText('decrypt-status', `Decrypted ${done} of ${readable.length} amounts…`);
+      render();
+    });
+    render();
     setText('decrypt-status', '');
   });
 });
 
-checkButton.addEventListener('click', () => {
-  void runStep(checkButton, 'Checking…', 'delegate-status', async () => {
-    const delegator = typedMerchant();
-    const delegate = typedDelegate();
-    const expiry = await publicClient.readContract({
-      address: ACL,
-      abi: aclAbi,
-      functionName: 'getUserDecryptionDelegationExpirationDate',
-      args: [delegator, delegate, TOKEN],
-    });
-    const now = BigInt(Math.floor(Date.now() / 1000));
-    setText(
-      'delegate-status',
-      expiry > now
-        ? `Active until ${new Date(Number(expiry) * 1000).toISOString().slice(0, 10)}.`
-        : 'No active delegation from this merchant to that key for cUSDC.',
-    );
+onDelegation(checkButton, 'Checking…', async () => {
+  const delegator = typedMerchant();
+  const delegate = typedDelegate();
+  const expiry = await publicClient.readContract({
+    address: ACL,
+    abi: aclAbi,
+    functionName: 'getUserDecryptionDelegationExpirationDate',
+    args: [delegator, delegate, TOKEN],
   });
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  if (expiry <= now) setText('delegate-status', 'No active delegation from this merchant to that key for cUSDC.');
+  else if (expiry > LAST_DATE) setText('delegate-status', 'Active, with no end date.');
+  else setText('delegate-status', `Active until ${new Date(Number(expiry) * 1000).toISOString().slice(0, 10)}.`);
 });
 
-delegateButton.addEventListener('click', () => {
-  void runStep(delegateButton, 'Delegating…', 'delegate-status', async () => {
-    if (sdk === undefined || wallet === undefined) throw new Error("Connect the merchant's wallet first.");
-    const delegate = typedDelegate();
-    if (wallet.address !== typedMerchant()) {
-      throw new Error("Only the merchant can delegate: connect the merchant's wallet.");
-    }
-    const days = Number(byIdAs('delegate-days', HTMLSelectElement).value);
-    const { txHash } = await sdk.delegations.delegateDecryption({
-      contractAddress: TOKEN,
-      delegateAddress: delegate,
-      expirationDate: new Date(Date.now() + days * 86_400_000),
-    });
-    byId('delegate-status').replaceChildren(
-      'Delegated in ',
-      txLink(txHash),
-      '. Your server can read the cUSDC amounts paid to you now.',
-    );
+onDelegation(delegateButton, 'Delegating…', async () => {
+  const delegations = merchantsDelegations();
+  const days = Number(byIdAs('delegate-days', HTMLSelectElement).value);
+  const { txHash } = await delegations.delegateDecryption({
+    contractAddress: TOKEN,
+    delegateAddress: typedDelegate(),
+    expirationDate: new Date(Date.now() + days * 86_400_000),
   });
+  byId('delegate-status').replaceChildren(
+    'Delegated in ',
+    txLink(txHash),
+    '. Your server can read the cUSDC amounts of your address now.',
+  );
 });
+
+onDelegation(revokeButton, 'Ending…', async () => {
+  const { txHash } = await merchantsDelegations().revokeDelegation({
+    contractAddress: TOKEN,
+    delegateAddress: typedDelegate(),
+  });
+  byId('delegate-status').replaceChildren(
+    'Ended in ',
+    txLink(txHash),
+    '. In a few seconds your server can decrypt nothing more; what it has read, it knows.',
+  );
+});
+
+/** What the merchant can do about its delegations, with its own wallet. */
+function merchantsDelegations(): ZamaSDK['delegations'] {
+  if (sdk === undefined || wallet === undefined) throw new Error("Connect the merchant's wallet first.");
+  if (wallet.address !== typedMerchant()) {
+    throw new Error("Only the merchant can delegate, or end it: connect the merchant's wallet.");
+  }
+  return sdk.delegations;
+}
 
 function typedMerchant(): Address {
   const text = merchantInput.value.trim();
@@ -161,6 +188,15 @@ function typedDelegate(): Address {
   const text = byIdAs('delegate-input', HTMLInputElement).value.trim();
   if (!isAddress(text, { strict: false })) throw new Error('Enter the server key address (0x…).');
   return getAddress(text);
+}
+
+/** Shows the books of the merchant whose address is entered, if it is one. */
+function updateBooks(): void {
+  const text = merchantInput.value.trim();
+  if (!isAddress(text, { strict: false })) return;
+  showBooks(getAddress(text)).catch((error: unknown) => {
+    showError('books-status', error);
+  });
 }
 
 function updateListButtons(): void {
@@ -176,6 +212,24 @@ function onList(button: HTMLButtonElement, busyText: string, statusId: string, t
   void runStep(button, busyText, statusId, task).finally(() => {
     isListBusy = false;
     updateListButtons();
+  });
+}
+
+function updateDelegationButtons(): void {
+  checkButton.disabled = isDelegationBusy;
+  for (const button of [delegateButton, revokeButton]) button.disabled = isDelegationBusy || sdk === undefined;
+}
+
+/** Has a button read or change the delegation, one of them at a time. */
+function onDelegation(button: HTMLButtonElement, busyText: string, task: () => Promise<void>): void {
+  button.addEventListener('click', () => {
+    if (isDelegationBusy) return;
+    isDelegationBusy = true;
+    updateDelegationButtons();
+    void runStep(button, busyText, 'delegate-status', task).finally(() => {
+      isDelegationBusy = false;
+      updateDelegationButtons();
+    });
   });
 }
 

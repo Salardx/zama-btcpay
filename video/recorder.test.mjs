@@ -1,11 +1,12 @@
 // The parts of the recorder that need no browser and no chain: the edit plan, and the test wallet's answers.
 //   node --test
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 import { clock, filterGraph, firstFrame, plan } from './assemble.mjs';
-import { createTestWallet } from './wallet.mjs';
+import { createTestWallet, demoKey } from './wallet.mjs';
 
 const T0 = Date.UTC(2026, 11, 22, 18, 0, 0);
 const s = (seconds) => T0 + seconds * 1000;
@@ -129,6 +130,11 @@ const KEY_A = `0x${'11'.repeat(32)}`;
 const KEY_B = `0x${'22'.repeat(32)}`;
 const quietWallet = () =>
   createTestWallet({ rpcUrl: 'http://127.0.0.1:9', keys: { a: KEY_A, b: KEY_B }, log: () => {} });
+
+test("the recorder's demo store is the demo site's", () => {
+  const pages = readFileSync(new URL('../web/src/config.ts', import.meta.url), 'utf8');
+  assert.ok(pages.includes(`DEMO_MERCHANT: Address = '${privateKeyToAccount(demoKey('store')).address}'`));
+});
 
 test('the wallet shares the account in use, on BSC testnet, and refuses other chains', async () => {
   const wallet = quietWallet();

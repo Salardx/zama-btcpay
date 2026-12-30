@@ -154,6 +154,10 @@ main.wide {
   accent-color: var(--accent);
 }
 
+.check + label {
+  margin-top: 1rem;
+}
+
 .card {
   background: var(--card);
   border: 1px solid var(--line);
@@ -293,6 +297,12 @@ select:focus-visible {
   color: var(--error);
 }
 
+/* Between two cards an empty line would leave a hole. */
+main > .status:empty {
+  min-height: 0;
+  margin: 0 0 -1rem;
+}
+
 .hint,
 .note {
   font-size: 0.9rem;
@@ -357,6 +367,117 @@ select:focus-visible {
   margin-top: auto;
 }
 
+/* The store page: what one payment looks like from the inside and from the outside. */
+.hero {
+  --card: #0f1720;
+  --ink: #f5f7f9;
+  --muted: #a9b5c3;
+  --line: rgb(255 255 255 / 16%);
+  --accent: #9dbbff;
+  padding: 1.75rem 1.5rem 1.5rem;
+  color: var(--ink);
+  background:
+    radial-gradient(38rem 24rem at 100% -10%, rgb(31 79 209 / 60%), transparent 65%),
+    radial-gradient(26rem 18rem at -5% 115%, rgb(240 185 11 / 18%), transparent 60%), var(--card);
+}
+
+.hero h1 {
+  font-size: 2rem;
+  letter-spacing: -0.01em;
+}
+
+.hero p {
+  max-width: 38rem;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.75rem;
+  margin: 1.25rem 0;
+}
+
+.sides div {
+  padding: 0.9rem 1.1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 5%);
+}
+
+.sides dt {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.sides dd {
+  margin: 0.15rem 0 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.sides .sealed {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-weight: 400;
+  color: #f0b90b;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.95rem;
+}
+
+.links li {
+  margin: 0;
+}
+
+/* Three steps side by side, one below the other on a phone. */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  margin: 0;
+  font-size: 0.95rem;
+  counter-increment: step;
+}
+
+.steps strong {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.steps strong::before {
+  content: counter(step);
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  font-size: 0.85rem;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.item img {
+  width: 100%;
+  height: 6.5rem;
+  margin-bottom: 1rem;
+  border-radius: 8px;
+  background: #eef3ff;
+}
+
 .scroll {
   overflow-x: auto;
 }
@@ -373,6 +494,10 @@ td {
   padding: 0.45rem 0.5rem;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
+}
+
+table + .row {
+  margin-top: 0.75rem;
 }
 
 th {

@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="./icon.svg" />
     <title>Demo store · Confidential checkout</title>
     <script type="module" src="./src/index.ts"></script>
   </head>
@@ -13,33 +14,75 @@
       <span class="network">BNB Smart Chain testnet · Zama FHE</span>
     </header>
     <main>
-      <section class="card">
+      <section class="card hero">
         <h1>A store that takes private payments</h1>
         <p>
-          Pick something and pay in cUSDC, Zama's confidential USDC. Your browser encrypts the amount before it leaves
-          it: the chain records that you paid this store for this invoice, never how much. Only you and the store can
-          read the amount, and the store's BTCPay Server reads it to settle the invoice.
+          Pay in cUSDC, Zama's confidential USDC. Your browser encrypts the amount before it leaves it, so the chain
+          records who paid which store, never how much. In a real shop its BTCPay Server then settles the invoice by
+          itself: the video shows it.
         </p>
+        <dl class="sides">
+          <div>
+            <dt>You and the store read</dt>
+            <dd>12.50 cUSDC</dd>
+          </div>
+          <div>
+            <dt>Everyone else reads</dt>
+            <dd class="sealed">0xa4c27bed…00610500</dd>
+          </div>
+        </dl>
+        <ul class="links">
+          <li><a href="https://salardx.github.io/zama-btcpay/video/">The videos</a></li>
+          <li><a href="https://github.com/Salardx/zama-btcpay">Code and README</a></li>
+          <li>
+            <a href="https://github.com/Salardx/zama-btcpay/blob/main/ROUTING.md">The route through Nym, measured</a>
+          </li>
+        </ul>
+      </section>
+
+      <section id="tour" class="card tour" hidden>
+        <h2>Try it in three minutes, with no wallet</h2>
+        <ol class="steps">
+          <li>
+            <strong>Pay as a customer</strong>
+            Buy something below with the demo customer's wallet. Then you, the store and a stranger ask for the amount:
+            two get it, and one is refused.
+          </li>
+          <li>
+            <strong>Read it as the store</strong>
+            <a id="demo-store-link" href="./merchant.html">Open its page</a> with the demo store's wallet. Decrypt the
+            payments, or the month's total alone, which the contract added up without seeing a number.
+          </li>
+          <li>
+            <strong>Check it as a lender</strong>
+            <a id="demo-proof-link" href="./proof.html">This proof</a> says that the store's sales reached 500 cUSDC in
+            December, and not what they were. The store's page makes another in seconds.
+          </li>
+        </ol>
+      </section>
+
+      <section class="items" id="items" aria-label="Products"></section>
+      <p id="store-status" class="status" role="status"></p>
+
+      <section class="card">
+        <h2>Other ways to try it</h2>
+        <label class="check">
+          <input id="through-nym" type="checkbox" />
+          <span>
+            Check out through Nym's mixnet: what the pages ask BNB Smart Chain's node and Zama's relayer then reaches
+            them from an exit of the mixnet, not from your network address. The tunnel takes some twenty seconds to set
+            up, or a minute or two when an exit gives no answer.
+          </span>
+        </label>
         <label>
           Paid to
           <input id="store-merchant" autocomplete="off" spellcheck="false" />
         </label>
         <p class="hint">
-          Put your own address here to play the store as well: the
-          <a id="merchant-link" href="./merchant.html">merchant view</a> then decrypts what you received.
+          With a wallet of your own you can play the store as well: put your address here, and the
+          <a id="merchant-link" href="./merchant.html">merchant view</a> decrypts what you received.
         </p>
-        <label class="check">
-          <input id="through-nym" type="checkbox" />
-          <span>
-            Check out through Nym's mixnet: what the checkout page asks BNB Smart Chain's node and Zama's relayer then
-            reaches them from an exit of the mixnet, not from your network address. The tunnel takes some twenty seconds
-            to set up, or up to a minute when an exit gives no answer.
-          </span>
-        </label>
-        <p id="store-status" class="status" role="status"></p>
       </section>
-
-      <section class="items" id="items" aria-label="Products"></section>
 
       <section class="card">
         <h2>How it works</h2>
@@ -52,8 +95,8 @@
             transaction moves your cUSDC to the store and records the invoice reference.
           </li>
           <li>
-            Everyone can see that the invoice was paid; only you and the store can decrypt the amount. The store's
-            server reads it through a key the store delegates to, which can read but never move funds.
+            Everyone can see that a payment was made for the invoice; only you and the store can decrypt the amount. The
+            store's server reads it through a key the store delegates to, which can read but never move funds.
           </li>
         </ol>
         <dl class="facts">

@@ -31,7 +31,9 @@ const { privateKeyToAddress } = require('viem/accounts');
 
 const AMOUNT = '1.50';
 const UNITS = '1500000';
-/** Gas for the store's delegation, several times what it costs. */
+/** What the store proves to have been paid this month, at least, in cUSDC. */
+const AT_LEAST = '1';
+/** Gas for the store's delegation and its proofs, several times what they cost. */
 const STORE_GAS = 500_000_000_000_000n;
 const INVOICE_PAID = toEventSelector('InvoicePaid(bytes32,address,address,address,bytes32)');
 const CHECKOUT = Object.values(
@@ -79,6 +81,7 @@ export async function measure({
     rounds: 0,
     flows,
     payments: [],
+    proofs: [],
     failures: [],
     /** For each list that the merchant page made: how many blocks came from the second node. */
     dropped: [],
@@ -142,9 +145,13 @@ export async function measure({
     return context;
   }
 
-  /** Opens the pay or the merchant page of the route, as `account`, and waits for its tunnel. */
-  async function open(context, name, query, account) {
-    wallet.use(account);
+  /** The link to a page of the route, with `query` as BTCPay Server gives it. */
+  const linkTo = (name, query) => `${site.url}/${name}${throughNym ? '-nym' : ''}.html?${new URLSearchParams(query)}`;
+  const merchantLink = linkTo('merchant', { merchant: store, delegate: helper.address });
+
+  /** Opens a page by its link, for a wallet as `account`, and waits for its tunnel. */
+  async function open(context, name, link, account) {
+    if (account) wallet.use(account);
     const page = await context.newPage();
     const opened = { page: name, tunnels: 0, isReady: false, sockets: [] };
     result.pages.push(opened);
@@ -154,7 +161,7 @@ export async function measure({
       opened.sockets.push(`${hostname}:${port || 443}`);
     });
     page.on('pageerror', (error) => log(`${name} page: ${error.message}`));
-    await page.goto(`${site.url}/${name}${throughNym ? '-nym' : ''}.html?${new URLSearchParams(query)}`);
+    await page.goto(link);
     if (throughNym) {
       const ready = await until(`the ${name} page's tunnel`, 400_000, async () =>
         (await notesOf(page)).find(({ id, text }) => id === 'route' && text === 'ready'),
@@ -179,7 +186,7 @@ export async function measure({
   async function delegate() {
     const context = await newContext();
     try {
-      const page = await open(context, 'merchant', { merchant: store, delegate: helper.address }, 'store');
+      const page = await open(context, 'merchant', merchantLink, 'store');
       await page.locator('#wallets button').first().click();
       await shows(page, 'decrypt-status', /^Connected/);
       await page.locator('#delegate').click();
@@ -193,7 +200,8 @@ export async function measure({
   async function pay(ref) {
     const context = await newContext();
     try {
-      const page = await open(context, 'pay', { merchant: store, amount: AMOUNT, ref, label: 'Coffee' }, 'payer');
+      const link = linkTo('pay', { merchant: store, amount: AMOUNT, ref, label: 'Coffee' });
+      const page = await open(context, 'pay', link, 'payer');
       const echo = await page.evaluate(askEcho, ECHO);
       took('echo', echo.ms);
       result.addresses.pages.push(echo.ip);
@@ -313,10 +321,14 @@ export async function measure({
     took('block, the server', await until('the payment in its block', 120_000, patient(findPayment)));
   }
 
+  /**
+   * The store's part: it lists its payments, decrypts them and the month's total, and proves to everyone that this was
+   * at least a number. Returns the proof's link.
+   */
   async function lookAtPayments() {
     const context = await newContext();
     try {
-      const page = await open(context, 'merchant', { merchant: store, delegate: helper.address }, 'store');
+      const page = await open(context, 'merchant', merchantLink, 'store');
       await page.locator('#check').click();
       await shows(page, 'delegate-status', /^(Active|No active)/);
       await page.locator('#days').selectOption('1');
@@ -327,13 +339,39 @@ export async function measure({
       await shows(page, 'decrypt-status', /^Connected/);
       await page.locator('#decrypt').click();
       log(await shows(page, 'total', /^Total/));
+      await page.locator('#decrypt-totals').click();
+      log(await shows(page, 'month-rows', /cUSDC/));
+      await page.locator('#at-least').fill(AT_LEAST);
+      await page.locator('#prove').click();
+      await shows(page, 'statement-status', /the page that shows it/);
+      const proof = await page.locator('#statement-link').evaluate((link) => link.href);
       const notes = await notesOf(page);
       took('delegation', span(notes, ['click', /^check$/], ['delegate-status', /active/i]));
       took('listing', span(notes, ['click', /^list-button$/], ['list-status', /since block/]));
       took('list amounts', span(notes, ['click', /^decrypt$/], ['total', /^Total/]));
+      took('total', span(notes, ['click', /^decrypt-totals$/], ['month-rows', /cUSDC/]));
+      took('proof', span(notes, ['click', /^prove$/], ['statement-status', /the page that shows it/]));
       const older = notes.findLast(({ id, text }) => id === 'list-status' && /older blocks/.test(text));
       result.dropped.push(Number(/ of (\d+)$/.exec(older?.text)?.[1] ?? 0));
       await tryAround('merchant', page);
+      return proof;
+    } finally {
+      await context.close();
+    }
+  }
+
+  /** The part of whoever gets the proof's link: no wallet is asked for anything. */
+  async function readProof(link) {
+    const context = await newContext();
+    try {
+      const page = await open(context, 'proof', link);
+      const answer = await shows(page, 'answer', /^(Yes|No)$/);
+      log(`at least ${AT_LEAST} cUSDC: ${answer}`);
+      if (answer !== 'Yes') throw new Error('the proof says no');
+      // Through Nym the page waits for its tunnel before anything else, which has a line of its own.
+      const from = throughNym ? ['route', /^ready$/] : ['status', /^Reading the chain/];
+      took('answer', span(await notesOf(page), from, ['answer', /^Yes$/]));
+      await tryAround('proof', page);
     } finally {
       await context.close();
     }
@@ -364,8 +402,10 @@ export async function measure({
       try {
         const tx = await pay(ref);
         await settle(ref);
-        await lookAtPayments();
+        const proof = await lookAtPayments();
+        await readProof(proof);
         result.payments.push(tx);
+        result.proofs.push(proof.split('=').at(-1));
         result.rounds += 1;
       } catch (error) {
         const reason = error.message.split('\n')[0];

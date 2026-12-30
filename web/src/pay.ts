@@ -5,14 +5,14 @@ import { getTransaction, getTransactionReceipt } from 'viem/actions';
 import { bscTestnet } from 'viem/chains';
 
 import { checkoutAbi, mintAbi } from './abi.ts';
-import { ahead } from './ahead.ts';
 import { CHECKOUT, LOG_CHUNK, TOKEN, UNDERLYING } from './config.ts';
 import { clearValue } from './decrypted.ts';
+import { encryptsFor, type EncryptedPayment } from './encrypted.ts';
 import { formatAmount, fundingStep, parseInvoice, type Invoice } from './invoice.ts';
 import { patiently, readUntil, waitAtMost } from './retry.ts';
 import { showDirectRoute } from './route-card.ts';
 import { pageRoute } from './route.ts';
-import { createSdk } from './sdk.ts';
+import { createSdk, createWalletlessSdk } from './sdk.ts';
 import { settled } from './settled.ts';
 import {
   addressLink,
@@ -25,13 +25,14 @@ import {
   short,
   show,
   showError,
+  showFacts,
   txLink,
   withoutLeaving,
 } from './ui.ts';
-import { publicClient } from './wallet.ts';
+import { pageTransport, publicClient } from './wallet.ts';
 
 if (pageRoute().name === 'direct') showDirectRoute();
-const parsed = parseInvoice(pageParameters(), CHECKOUT);
+const parsed = parseInvoice(pageParameters(), CHECKOUT, location.host);
 if (parsed.ok) {
   start(parsed.value).catch((error: unknown) => {
     showError('connect-status', error);
@@ -49,12 +50,23 @@ async function start(invoice: Invoice): Promise<void> {
   setText('invoice-ref', short(invoice.ref, 8));
   show('connect');
 
-  // Asked for at once: on the route through Nym it is 4.6 MB from the store's server.
-  const encryptionFiles = pageRoute().encryption();
-  const wallet = await chooseWallet('wallets', 'connect-status');
+  const encryptedFor = encryptsFor(invoice, async () => createWalletlessSdk(await pageRoute().encryption()));
+  if (__DEMO_SITE__) {
+    // The demo customer's address is known before anybody has connected a wallet, so this is done while the visitor
+    // reads. Whoever then pays from that wallet hears of a failure.
+    void import('./demo-wallets.ts')
+      .then(({ demoWallet }) => demoWallet('customer', pageTransport).request({ method: 'eth_accounts' }))
+      .then(([customer]) => customer && encryptedFor(customer))
+      .catch(() => undefined);
+  }
+  const wallet = await chooseWallet('wallets', 'connect-status', ['customer']);
   byId('wallets').replaceChildren();
-  setText('connect-status', `Connected: ${wallet.address}`);
-  const sdk = createSdk(wallet, await encryptionFiles);
+  setText(
+    'connect-status',
+    `Connected: ${wallet.address}.` +
+      (wallet.isDemo && pageRoute().name === 'nym' ? ' It sends through the mixnet, like this page.' : ''),
+  );
+  const sdk = createSdk(wallet);
   const token = sdk.createWrappedToken(TOKEN);
   setText('account', wallet.address);
 
@@ -64,6 +76,10 @@ async function start(invoice: Invoice): Promise<void> {
   const payButton = byIdAs('pay-button', HTMLButtonElement);
   payButton.textContent = `Pay ${formatAmount(invoice.amount)} cUSDC`;
 
+  /**
+   * A demo customer has plenty of cUSDC. Nobody needs to look, unless somebody took it: then a payment moves nothing.
+   */
+  let isRich = wallet.isDemo;
   /** The confidential balance, once revealed; undefined when hidden or out of date. */
   let confidential: bigint | undefined;
   /** cUSDC this page shielded since the balance was last revealed: known without asking the wallet to decrypt. */
@@ -75,7 +91,9 @@ async function start(invoice: Invoice): Promise<void> {
   let busy = false;
 
   const nextStep = () =>
-    publicUsdc === undefined ? undefined : fundingStep(invoice.amount, (confidential ?? 0n) + shielded, publicUsdc);
+    publicUsdc === undefined || (isRich && confidential === undefined)
+      ? undefined
+      : fundingStep(invoice.amount, (confidential ?? 0n) + shielded, publicUsdc);
 
   /** Draws the balances, the funding step and the buttons from what the page knows, without calling the chain. */
   function render(): void {
@@ -153,30 +171,18 @@ async function start(invoice: Invoice): Promise<void> {
     );
   }
 
-  /** The encrypted amount with its proof. It is as good as new after a payment that did not go through. */
-  const encrypt = ahead(async () => {
+  /** The encrypted amount with its proof. The page shows how far it is. */
+  async function encrypt(): Promise<EncryptedPayment> {
     setText('encryption-status', 'Encrypting the amount in this browser…');
     try {
-      // The SDK first checks Zama's key on Ethereum's test network and gives that some 40 seconds, less than the mixnet
-      // can take to replace a tunnel. A second try starts it afresh.
-      const { encryptedValues, inputProof } = await patiently(
-        () =>
-          sdk.encrypt({
-            values: [{ type: 'euint64', value: invoice.amount }],
-            contractAddress: invoice.checkout,
-            userAddress: wallet.address,
-          }),
-        { pausesMs: [2_000] },
-      );
-      const [handle] = encryptedValues;
-      if (handle === undefined) throw new Error('The encryption returned nothing.');
+      const encrypted = await encryptedFor(wallet.address);
       setText('encryption-status', 'The amount is encrypted.');
-      return { handle, inputProof };
+      return encrypted;
     } catch (error) {
       setText('encryption-status', 'The amount is not encrypted yet. Pay tries again.');
       throw error;
     }
-  });
+  }
 
   /** Runs one step at a time, and redraws from what the page knows afterwards, whatever happened. */
   function runOne(button: HTMLButtonElement, busyText: string, statusId: string, task: () => Promise<void>): void {
@@ -275,12 +281,22 @@ async function start(invoice: Invoice): Promise<void> {
       show('pay', false);
       finish(invoice, receipt.transactionHash, event.args);
       outcome('decrypting');
-      const paid = await sdk.decryption
+      const decrypting = sdk.decryption
         .decryptValues([{ encryptedValue: event.args.amount, contractAddress: TOKEN }])
         .then((moved) => clearValue(moved, event.args.amount))
         .catch(() => undefined);
+      if (__DEMO_SITE__) {
+        // An extra: without it the page still says what was paid.
+        void import('./demo-readers.ts')
+          .then(({ showReaders }) => {
+            showReaders(event.args.amount, decrypting, invoice.merchant);
+          })
+          .catch(() => undefined);
+      }
+      const paid = await decrypting;
       outcome(paid);
       if (paid === 0n) {
+        isRich = false;
         show('funds');
         show('pay');
         await read();
@@ -292,7 +308,7 @@ async function start(invoice: Invoice): Promise<void> {
   show('pay');
   render();
   // While the customer looks at the balances, so that nobody waits for it after pressing Pay.
-  void encrypt();
+  void encrypt().catch(() => undefined);
   try {
     await read();
   } catch (error) {
@@ -307,23 +323,14 @@ function finish(
   args: { invoiceRef: Hex; merchant: string; payer: string; token: string; amount: Hex },
 ): void {
   show('done');
-  const view = byId('chain-view');
-  view.replaceChildren();
-  const rows: [string, Node | string][] = [
+  showFacts('chain-view', [
     ['Transaction', txLink(hash)],
     ['Invoice', short(args.invoiceRef, 8)],
     ['Merchant', addressLink(args.merchant)],
     ['Payer', addressLink(args.payer)],
     ['Token', addressLink(args.token)],
     ['Amount', `${short(args.amount, 8)} (encrypted)`],
-  ];
-  for (const [term, value] of rows) {
-    const dt = document.createElement('dt');
-    dt.textContent = term;
-    const dd = document.createElement('dd');
-    dd.append(value);
-    view.append(dt, dd);
-  }
+  ]);
   if (invoice.returnUrl !== undefined) {
     const back = byIdAs('return-link', HTMLAnchorElement);
     back.href = invoice.returnUrl;
@@ -348,7 +355,7 @@ function outcome(paid: bigint | undefined | 'decrypting'): void {
     );
   } else if (paid > 0n) {
     setText('done-title', `Paid ${formatAmount(paid)} cUSDC`);
-    setText('done-text', 'The merchant can read the amount; nobody else can.');
+    setText('done-text', 'Besides you, only the merchant and the key that it lets its server use can read the amount.');
   } else {
     setText('done-title', 'Nothing moved');
     setText(

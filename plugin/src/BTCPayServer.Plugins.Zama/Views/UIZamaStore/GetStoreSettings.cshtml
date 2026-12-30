@@ -20,8 +20,9 @@
 <div class="row">
     <div class="col-md-8">
         <p>
-            Customers pay in Zama's confidential USDC on @settings.NetworkName. Their browser encrypts the amount: the chain shows which invoice was paid, never how much.
-            This server reads each amount with a key you delegate to on chain, which can decrypt the amounts paid to you and can move nothing.
+            Customers pay in Zama's confidential USDC on @settings.NetworkName. Their browser encrypts the amount: the chain shows that an invoice was paid, never how much.
+            This server reads each amount with a key that the store's address delegates to on chain. The key can read every cUSDC amount of that address,
+            its balance among them, and can move nothing.
         </p>
         @if (settings.Problem is not null)
         {
@@ -37,7 +38,8 @@
                 <input asp-for="MerchantAddress" type="text" class="form-control" placeholder="0x…" autocomplete="off" spellcheck="false" />
                 <span asp-validation-for="MerchantAddress" class="text-danger"></span>
                 <div class="form-text">
-                    One address of yours on @settings.NetworkName receives every payment; each payment names its invoice on chain. Leave it empty to remove it.
+                    An address of yours on @settings.NetworkName receives every payment; each payment carries its invoice's random reference on chain.
+                    Use one for this store alone, since this server can read all the cUSDC of it. Leave it empty to remove it.
                 </div>
             </div>
             <div class="d-flex mb-3">
@@ -67,7 +69,7 @@
                 @(delegation.Expires == DateTimeOffset.MaxValue ? "with no end date." : $"until {delegation.Expires:yyyy-MM-dd HH:mm} UTC.")
                 @if (Model.DelegateLink is not null)
                 {
-                    <a href="@Model.DelegateLink" target="_blank" rel="noopener">Renew or check it</a>
+                    <a href="@Model.DelegateLink" target="_blank" rel="noopener">Renew it, or end it now</a>
                 }
             </div>
         }
@@ -84,6 +86,16 @@
                     Opens the merchant page: connect the wallet of the receiving address and sign one transaction. Come back here and reload to check it.
                 </div>
             }
+        }
+
+        @if (Model.BooksLink is not null)
+        {
+            <h4 class="mt-5 mb-3">Books</h4>
+            <p>
+                The checkout contract adds up what the store is paid in each month, on the encrypted amounts. With the store's wallet you can read the totals,
+                show the sum of some months to your accountant alone, or prove to a lender that it reached a number, and nothing more.
+            </p>
+            <a class="btn btn-secondary" id="BooksLink" href="@Model.BooksLink" target="_blank" rel="noopener">Open the store's books</a>
         }
 
         @if (settings.ThroughNym)
@@ -103,7 +115,7 @@
             else if (tunnel is not null)
             {
                 <div class="alert alert-secondary" role="alert" id="RouteStatus">
-                    The helper is setting up a tunnel, which takes some fifteen seconds, or up to a minute when an exit gives no answer. Requests wait for it.
+                    The helper is setting up a tunnel, which takes some twenty-five seconds, or a minute or two when an exit gives no answer. Requests wait for it.
                     @(tunnel.LastProblem is null ? "" : $"The last one ended: {tunnel.LastProblem}.")
                 </div>
             }
@@ -144,7 +156,7 @@
                 Some blocks are not read yet, because this server was off, the node did not give them, or a payment there could not be matched to its invoice:
                 @string.Join(", ", listener.Missed.TakeLast(5))@(listener.Missed.Count > 5 ? " and older ones" : "").
                 They may hold a payment, so it keeps asking for them, at last about every hour. If the node does not give them,
-                set one that keeps its full history as @(settings.ThroughNym ? "the helper's HELPER_RPC_URL" : "BTCPAY_ZAMA_JSONRPC_URI"), and restart.
+                set one that keeps its full history as @(settings.ThroughNym ? "the helper's HELPER_RPC_URL" : "ZAMA_JSONRPC_URI"), and restart.
             </div>
         }
         <ul class="list-unstyled small text-muted">

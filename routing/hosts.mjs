@@ -11,7 +11,7 @@ export const ECHO = 'https://api.ipify.org/?format=json';
 export const ROUTED = {
   'bsc-testnet-rpc.publicnode.com': "BNB Smart Chain testnet's node",
   'bsc-testnet.bnbchain.org':
-    "BNB Chain's own node, for the wallet and for blocks that the first one has dropped (on the direct route the helper asks it as well)",
+    "BNB Chain's own node, for the wallet, the proof page and blocks that the first one has dropped (on the direct route the helper asks it as well)",
   'relayer.testnet.zama.org': "Zama's relayer",
   'ethereum-sepolia-rpc.publicnode.com': "Ethereum's test network, where Zama registers its key",
   's3.eu-west-1.amazonaws.com': "Zama's key files, which the direct route downloads",

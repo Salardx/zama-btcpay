@@ -57,7 +57,11 @@ void it('adds the testnet to a wallet that does not know it, however the wallet 
       if (method === 'wallet_switchEthereumChain') return Promise.reject(Object.assign(new Error('No.'), error));
       return Promise.resolve(null);
     };
-    const wallet = await connect({ request } as unknown as EIP1193Provider);
+    const wallet = await connect({
+      name: 'Wallet',
+      icon: undefined,
+      provider: { request } as unknown as EIP1193Provider,
+    });
     assert.equal(wallet.address, getAddress(PAYER));
     return asked.slice(-2);
   };
@@ -66,4 +70,31 @@ void it('adds the testnet to a wallet that does not know it, however the wallet 
   assert.deepEqual(await added({ code: -32_603, data: { originalError: { code: 4902 } } }), steps);
   await assert.rejects(added({ code: 4001 }), { code: 4001 });
   await assert.rejects(added({ code: -32_603, data: null }), { code: -32_603 });
+});
+
+void it('asks for the account again when the wallet refuses it, as MetaMask does on a network just added', async () => {
+  const { connect } = await import('../src/wallet.ts');
+  /** A wallet that says `code` until the person lets the page use the account, or for good. */
+  const sendWith = async (code: number, canBeMended = true): Promise<{ asked: string[]; outcome: unknown }> => {
+    const asked: string[] = [];
+    let isAllowed = false;
+    const request = ({ method }: { method: string }): Promise<unknown> => {
+      asked.push(method);
+      if (method === 'eth_requestAccounts') return Promise.resolve([PAYER]);
+      if (method === 'eth_chainId') return Promise.resolve('0x61');
+      if (method === 'wallet_requestPermissions') isAllowed = canBeMended;
+      else if (!isAllowed) return Promise.reject(Object.assign(new Error('No.'), { code }));
+      return Promise.resolve('0x5e');
+    };
+    const provider = { request } as unknown as EIP1193Provider;
+    const { walletClient } = await connect({ name: 'Wallet', icon: undefined, provider });
+    asked.length = 0;
+    const sent = walletClient.request({ method: 'eth_sendTransaction', params: [{ from: PAYER, to: PAYER }] });
+    const outcome = await sent.catch((error: unknown) => (error as { code?: unknown }).code);
+    return { asked, outcome };
+  };
+  const [send, ask] = ['eth_sendTransaction', 'wallet_requestPermissions'];
+  assert.deepEqual(await sendWith(4100), { asked: [send, ask, send], outcome: '0x5e' });
+  assert.deepEqual(await sendWith(4100, false), { asked: [send, ask, send], outcome: 4100 });
+  assert.deepEqual(await sendWith(4001), { asked: [send], outcome: 4001 });
 });

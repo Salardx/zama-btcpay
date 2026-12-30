@@ -10,9 +10,9 @@ namespace BTCPayServer.Plugins.Zama.Payments;
 
 /// <summary>
 /// The link behind the checkout's QR code and its "Pay in wallet" button: the plugin's pay page, with the store's
-/// address, the amount due, the invoice's reference and the checkout contract in its query string. There the
-/// customer's browser encrypts the amount and sends the payment. No wallet link standard can carry an encrypted
-/// amount, so there is no link without the page.
+/// address, the amount due and the invoice's reference in its query string. There the customer's browser encrypts the
+/// amount and sends the payment. No wallet link standard can carry an encrypted amount, so there is no link without
+/// the page.
 /// </summary>
 public sealed class ZamaPaymentLinkExtension(ZamaSettings settings, ZamaPaymentMethodHandler handler) : IPaymentLinkExtension
 {
@@ -31,7 +31,7 @@ public sealed class ZamaPaymentLinkExtension(ZamaSettings settings, ZamaPaymentM
             return null;
         var request = urlHelper.ActionContext.HttpContext.Request;
         var root = $"{request.Scheme}://{request.Host.ToUriComponent()}{request.PathBase.ToUriComponent()}";
-        return Build(root, settings.PayPage, prompt.Destination, prompt.Calculate().Due, reference, settings.Checkout, invoice.Id, invoice.Metadata.ItemDesc);
+        return Build(root, settings.PayPage, prompt.Destination, prompt.Calculate().Due, reference, invoice.Id, invoice.Metadata.ItemDesc);
     }
 
     /// <summary>
@@ -39,7 +39,7 @@ public sealed class ZamaPaymentLinkExtension(ZamaSettings settings, ZamaPaymentM
     /// host and BTCPay's base path), or null when nothing is due: a paid invoice, or a top-up invoice, which names no
     /// amount the page could encrypt.
     /// </summary>
-    internal static string? Build(string root, string page, string merchant, decimal due, string reference, string checkout, string invoiceId, string? itemDescription)
+    internal static string? Build(string root, string page, string merchant, decimal due, string reference, string invoiceId, string? itemDescription)
     {
         if (due <= 0)
             return null;
@@ -52,7 +52,6 @@ public sealed class ZamaPaymentLinkExtension(ZamaSettings settings, ZamaPaymentM
             // The page takes at most the token's six decimals; BTCPay keeps the due amount at that divisibility.
             ["amount"] = due.ToString("0.######", CultureInfo.InvariantCulture),
             ["ref"] = reference,
-            ["checkout"] = checkout,
             ["label"] = label,
             ["return"] = $"{root}/i/{Uri.EscapeDataString(invoiceId)}",
         });

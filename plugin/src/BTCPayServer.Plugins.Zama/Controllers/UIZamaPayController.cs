@@ -7,11 +7,11 @@ using Microsoft.AspNetCore.Mvc;
 namespace BTCPayServer.Plugins.Zama.Controllers;
 
 /// <summary>
-/// Serves the pay page and the merchant page, built in ../web and embedded in this assembly, with their scripts, each
-/// page in two forms: one talks over https to the chain's node and Zama's relayer, the other through Nym's mixnet, from
-/// a hidden frame of its own. Public, like the checkout. Every response carries its own content security policy: Zama's
-/// SDK compiles WebAssembly, decodes it through a data: URL and runs its threads from blob: URLs. Nothing leaves in a
-/// Referer header: the pay page's address holds the invoice's reference and amount.
+/// Serves the pay page, the merchant page and the page that shows a store's proof, built in ../web and embedded in this
+/// assembly, with their scripts, each page in two forms: one talks over https to the chain's node and Zama's relayer,
+/// the other through Nym's mixnet, from a hidden frame of its own. Public, like the checkout. Every response carries its
+/// own content security policy: Zama's SDK compiles WebAssembly, decodes it through a data: URL and runs its threads
+/// from blob: URLs. Nothing leaves in a Referer header: the pay page's address holds the invoice's reference and amount.
 /// </summary>
 /// <remarks>
 /// BTCPay Server's global filters set these headers again as each response starts, over what an action set: its policy
