@@ -135,6 +135,87 @@ take days. New payments do not wait for it, and those made soon after the stop b
 ## Measured
 
 <!-- measured: routing/report.mjs writes from here -->
+
+Measured on a GitHub Actions runner on 2026-12-30: 3 rounds on the direct route, then 3 through
+Nym on the same machine. Each round is a real payment on BSC testnet, decrypted by the helper and listed by the
+merchant page. The payments, on BscScan: direct [1](https://testnet.bscscan.com/tx/0x6b0ddfd12aac40e876b808e6496d77cdd1bca036ee9b77446b2ac1ef6e29fb3f), [2](https://testnet.bscscan.com/tx/0x5cb5e835ba181722f48d32ac067eb236b748408ce2ededd278f7b16e49479616), [3](https://testnet.bscscan.com/tx/0x1f7df647534a248208e4e444a197fcd9f9ce2a40cfe809b56c0fcc5c42773201); through Nym [1](https://testnet.bscscan.com/tx/0x97f0f3e8100762e340ae5bc269d632094e4b1b4c7f0007d5eaadaa7e5aa795ed), [2](https://testnet.bscscan.com/tx/0xaefde8c4f80076afa9600c0b290d791713c0040c824dfb6b6f2435a9692e13c6), [3](https://testnet.bscscan.com/tx/0xf262de79995a229752e1f062ea44cd03e420275f5f9de789300f4463dd861768).
+
+### Does anything go around the mixnet?
+
+All 15 checks passed.
+
+| Check | Direct route, the control | Through Nym |  |
+| --- | --- | --- | --- |
+| Address that an echo service sees, asked from the pay page | the machine's own: 4.249.19.196 | Nym's exits: 152.53.92.120, 185.254.197.123, 185.100.86.113 | PASS |
+| Address that it sees, asked by the wallet node | the machine's own (asked by the measuring program): 4.249.19.196 | Nym's exit: 91.134.242.4 | PASS |
+| Address that it sees, asked by the store's helper | the machine's own (asked by the measuring program): 4.249.19.196 | Nym's exit: 46.250.242.170 | PASS |
+| XMLHttpRequest from the pay page to the chain's node | HTTP 200 | refused by the page's policy (connect-src) | PASS |
+| WebSocket from the pay page to the chain's node | connected | refused by the page's policy (connect-src) | PASS |
+| XMLHttpRequest from Zama's encryption worker to the chain's node | HTTP 200 | refused by the page's policy (connect-src) | PASS |
+| WebSocket from Zama's encryption worker to the chain's node | connected | refused by the page's policy (connect-src) | PASS |
+| XMLHttpRequest from the merchant page to the chain's node | HTTP 200 | refused by the page's policy (connect-src) | PASS |
+| WebSocket from the merchant page to the chain's node | connected | refused by the page's policy (connect-src) | PASS |
+| XMLHttpRequest from the tunnel's frame to the chain's node | has no such place | refused by the page's policy (connect-src) | PASS |
+| From the helper and the wallet node to the chain's node, around the route: fetch, kept from before the route; https.get; tls.connect; net.connect; WebSocket | 5 of 5 reached it | the guard refused all 10 | PASS |
+| Connections that these processes opened themselves, and threads that they started, by Node's own notices | 9, to bsc-testnet.bnbchain.org, relayer.testnet.zama.org | none | PASS |
+| Connections of the processes that hold their tunnels, by the guard in each | has no such process | only Nym's directory and gateways: validator.nymtech.net:443, gateway8.lunardao.net:9001, austria4.nymgateway.com:9001 | PASS |
+| WebSockets of the pages, their workers and their tunnels' frames, by the browser | 3, to bsc-testnet-rpc.publicnode.com:443 | 18 in 7 pages, all to Nym's entry gateways | PASS |
+| Names of the chain's node, the relayer and the others, in DNS queries and TLS greetings of the whole machine | seen 236 times | none | PASS |
+
+| Name on the wire |  | Direct | Through Nym |
+| --- | --- | --- | --- |
+| `bsc-testnet-rpc.publicnode.com` | BNB Smart Chain testnet's node | 72 | 0 |
+| `bsc-testnet.bnbchain.org` | BNB Chain's own node, for the wallet and for blocks that the first one has dropped (on the direct route the helper asks it as well) | 70 | 0 |
+| `relayer.testnet.zama.org` | Zama's relayer | 33 | 0 |
+| `ethereum-sepolia-rpc.publicnode.com` | Ethereum's test network, where Zama registers its key | 10 | 0 |
+| `s3.eu-west-1.amazonaws.com` | Zama's key files, which the direct route downloads | 16 | 0 |
+| `api.ipify.org` | the echo service | 18 | 0 |
+| `s3-r-w.eu-west-1.amazonaws.com` | another name of theirs | 10 | 0 |
+| `bsc.publicnode.com` | another name of theirs | 7 | 0 |
+
+<details><summary>Every other name heard on the Nym route</summary>
+
+- Nym's directory and entry gateways: `austria4.nymgateway.com:9001`, `gateway14.lunardao.net:9001`, `gateway16.petroff-staking.space:9001`, `gateway24.petroff-staking.space:9001`, `gateway8.lunardao.net:9001`, `nym-exit.nl-11.silentriver.foo:9001`, `nym-exit.nl-19.silentriver.foo:9001`, `nym-gateway.virebent.art:9001`, `nym-node-cli.devrel.nymte.ch:9001`, `silentrelay17.testnet25.capetown:9001`, `stake-07.turquoiselab.io:9001`, `validator.nymtech.net`
+- The machine's own and the browser's own: `content-autofill.googleapis.com`, `glb-2a3c35-public-internal.githubapp.com`, `hosted-compute-request-orchestrator-prod-iad-02.githubapp.com`, `hosted-compute-watchdog-prod-iad-02.githubapp.com`, `www.gstatic.com`
+
+</details>
+
+### What does it cost in time?
+
+Median, with the lowest and the highest in brackets. On the direct route, encrypting the amount includes the download
+of Zama's key files, 4.6 MB from Zama's storage; through Nym they come with the page, from the store's server. A tunnel
+opens its connection to the node while it is set up, and the one to the relayer right after. The page encrypts the amount
+while the customer looks at the balances; one who presses Pay sooner waits for the rest first. The approval, which the
+wallet gives once an hour, is not counted.
+
+| Flow | Direct | Through Nym |
+| --- | --- | --- |
+| Tunnel setup, a page: from opening it to the first answer through Nym | – | 22 s (18 s to 96 s) |
+| Tunnel setup, the helper or the wallet node: from its start to the first answer through Nym | – | 24 s (23 s to 25 s) |
+| Pay page: a small request to a new host, the echo service, with its name lookup and its connection | 145 ms (127 ms to 154 ms) | 9.0 s (7.8 s to 13 s) |
+| Pay page: balance and approval, two chain reads | 236 ms (213 ms to 289 ms) | 956 ms (713 ms to 4.1 s) |
+| Pay page: decrypting the customer's balance, chain and relayer | 4.3 s (4.3 s to 4.6 s) | 18 s (14 s to 21 s) |
+| Pay page, from the moment the wallet is connected: checking Zama's key on Ethereum's test network, encrypting the amount, and its proof checked by the relayer | 16 s (16 s to 17 s) | 63 s (55 s to 68 s) |
+| Wallet: nonce, gas and gas price, the signed payment and its block | 1.2 s (1.2 s to 1.2 s) | 14 s (6.6 s to 15 s) |
+| Pay page: the payment's receipt, from the chain | 114 ms (107 ms to 143 ms) | 1.9 s (1.6 s to 2.3 s) |
+| Pay page: decrypting what was paid, chain and relayer | 12 s (11 s to 14 s) | 14 s (11 s to 58 s) |
+| Pay page: the whole payment, from pressing Pay to showing what was paid | 13 s (13 s to 16 s) | 31 s (28 s to 67 s) |
+| Merchant page: checking the delegation, one chain read | 201 ms (198 ms to 220 ms) | 1.1 s (773 ms to 2.2 s) |
+| Merchant page: a day's payments, twenty log reads or more, and the blocks that the node has dropped | 685 ms (600 ms to 698 ms) | 32 s (21 s to 37 s) |
+| Merchant page: decrypting the list, chain and relayer | 4.8 s (4.7 s to 5.0 s) | 22 s (15 s to 23 s) |
+| Server: the newest block | 123 ms (121 ms to 135 ms) | 895 ms (894 ms to 907 ms) |
+| Server: payment logs of 5,000 blocks | 140 ms (131 ms to 172 ms) | 1.1 s (984 ms to 1.2 s) |
+| Server: decrypting a payment's amount, chain and relayer, the try that succeeded | 3.2 s (3.1 s to 4.4 s) | 17 s (13 s to 28 s) |
+| Server: finding a payment by its block's header and receipts, as when the node has dropped its logs | 309 ms (296 ms to 350 ms) | 8.7 s (8.2 s to 10 s) |
+
+Blocks that a day's list took from the second node, since the first had dropped their logs: none on the
+direct route, 1 through Nym.
+
+7 pages went through Nym: 6 with one tunnel each; 1 met an exit that gave no answer or gave out, and replaced it.
+The helper used 1 tunnel in all: 67 requests answered, 0 not.
+The wallet node used 1 tunnel in all: 51 requests answered, 0 not.
+At the end the helper was asked every 20 seconds for 10 minutes: 29 of 29 questions were answered.
+
 <!-- to here -->
 
 ## How it is measured
