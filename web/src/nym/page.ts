@@ -11,10 +11,13 @@ import { bridgedZamaWorker } from './zama-worker.ts';
 
 /**
  * How much one connection may have under way. Every 5 ms Nym's module sends eight packets from its queue and drops the
- * rest (nymtech/nym, wasm/smolmix/src/bridge.rs, `drain_tx().take(8)`), so the encrypted amount and its proof (38 KB)
- * would need several rounds of time-outs. 8 KB are six packets: nothing is dropped. Nym's own choice is 64 KB.
+ * rest (https://github.com/nymtech/nym/issues/7569), so the encrypted amount and its proof (38 KB) would need several
+ * rounds of time-outs. 8 KB are six packets: nothing is dropped. Nym's own choice is 64 KB.
  */
 const TCP_BUFFER = 8_192;
+
+/** With that, the answer for one amount takes four round trips, five to eight seconds, and a call through the tunnel has 45. */
+const AMOUNTS_AT_ONCE = 3;
 
 /**
  * Puts this page on the route through Nym's mixnet, before any other module of the page runs: viem, Zama's SDK and its
@@ -45,8 +48,10 @@ export function goThroughNym(page: RoutedPage): void {
   takeRoute({
     name: 'nym',
     // The route waits for a tunnel, and asks again by itself. It has one connection to the node, on which an answer takes
-    // most of a second, however many calls it is for.
-    transport: { timeout: 330_000, retryCount: 0, batch: { batchSize: 50 } },
+    // most of a second, however many calls it is for. What Zama's worker asks at one moment gets here call by call, some
+    // milliseconds apart.
+    transport: { timeout: 330_000, retryCount: 0, batch: { batchSize: 50, wait: 10 } },
+    amountsAtOnce: AMOUNTS_AT_ONCE,
     async encryption() {
       key ??= shippedZamaKey(relayerUrl, id);
       return {

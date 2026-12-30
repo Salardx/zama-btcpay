@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { createWalletClient, custom, zeroAddress } from 'viem';
+import { bscTestnet } from 'viem/chains';
+
+import { mintAbi } from '../src/abi.ts';
 import { describeError } from '../src/describe-error.ts';
 
 const viemError = (shortMessage: string, details?: string) =>
@@ -13,6 +17,27 @@ void describe('describeError', () => {
       describeError(Object.assign(new Error('x'), { code: 'SIGNING_REJECTED' })),
       'Cancelled in the wallet.',
     );
+  });
+
+  void it('says so too when viem has wrapped the no, and of nothing else', async () => {
+    const thrownBy = (code: number, message: string): Promise<unknown> => {
+      const wallet = createWalletClient({
+        account: zeroAddress,
+        chain: bscTestnet,
+        transport: custom({
+          request: ({ method }: { method: string }) =>
+            method === 'eth_chainId'
+              ? Promise.resolve('0x61')
+              : Promise.reject(Object.assign(new Error(message), { code })),
+        }),
+      });
+      const mint = { address: zeroAddress, abi: mintAbi, functionName: 'mint', args: [zeroAddress, 1n] } as const;
+      return wallet.writeContract(mint).catch((thrown: unknown) => thrown);
+    };
+    const refused = await thrownBy(4001, 'User rejected the request.');
+    assert.equal((refused as { code?: unknown }).code, undefined);
+    assert.equal(describeError(refused), 'Cancelled in the wallet.');
+    assert.match(describeError(await thrownBy(-32_000, 'The node is busy.')), /The node is busy\./);
   });
 
   void it('keeps the reason that viem writes on a line of its own', () => {

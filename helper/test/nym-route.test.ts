@@ -230,13 +230,25 @@ void describe('the route through Nym', () => {
 
   void it('lets the next question go when one takes too long', async () => {
     const { fetch } = open({ aloneMs: 100 });
-    await fetch(NODE);
     answer = async (arrival) => {
       if (arrival.url === `${NODE}?slow`) await sleep(400);
       return usual(arrival);
     };
     const urls = [`${NODE}?slow`, `${NODE}?next`];
     assert.deepEqual(await answeredInTurn(urls, fetch), urls.toReversed());
+  });
+
+  void it('gives a host longer until it has answered once, and not without end', async () => {
+    answer = async (arrival) => {
+      if (arrival.url.endsWith('/slow')) await sleep(400);
+      return usual(arrival);
+    };
+    const urls = [`${RELAYER}/slow`, `${RELAYER}/next`];
+    const { fetch } = open({ aloneMs: 100 });
+    assert.deepEqual(await answeredInTurn(urls, fetch), urls);
+    assert.deepEqual(await answeredInTurn(urls, fetch), urls.toReversed());
+    route?.close();
+    assert.deepEqual(await answeredInTurn(urls, open({ aloneMs: 10, newHostMs: 100 }).fetch), urls.toReversed());
   });
 
   void it('does not send what nobody waits for any more', async () => {

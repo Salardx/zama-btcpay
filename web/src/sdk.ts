@@ -22,7 +22,16 @@ export function createSdk(wallet: Wallet, encryption: WebRelayerOptions = {}): Z
       publicClient,
       walletClient: wallet.walletClient,
       ethereum: wallet.provider,
-      relayers: { [chain.id]: web(encryption) },
+      relayers: {
+        [chain.id]: web({
+          ...encryption,
+          // Through the mixnet, where an answer takes a second, the SDK asks the chain together what it can. On the direct
+          // route it asks one question after the other: the node counts the calls of a moment.
+          batchRpcCalls: pageRoute().name === 'nym',
+          // The SDK's own limit for the relayer is an hour, and the page would wait as long.
+          timeout: 300_000,
+        }),
+      },
       telemetry: 'off',
     }),
   );

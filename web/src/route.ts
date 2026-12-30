@@ -10,13 +10,20 @@ export interface PageRoute {
   readonly transport: {
     readonly timeout?: number;
     readonly retryCount?: number;
-    readonly batch?: { readonly batchSize: number };
+    readonly batch?: { readonly batchSize: number; readonly wait?: number };
   };
+  /** The most amounts that one request has decrypted: its answer grows by some 30 KB with each. */
+  readonly amountsAtOnce: number;
   /** What Zama's SDK is given to encrypt on this route. */
   readonly encryption: () => Promise<WebRelayerOptions>;
 }
 
-let route: PageRoute = { name: 'direct', transport: {}, encryption: () => Promise.resolve({}) };
+let route: PageRoute = {
+  name: 'direct',
+  transport: {},
+  amountsAtOnce: 32, // What Zama's SDK puts into one request.
+  encryption: () => Promise.resolve({}),
+};
 let isInUse = false;
 
 /** The page's route, which is settled from here on. */

@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   AMOUNT,
+  amountEncrypted,
   approvesFirst,
   base,
   card,
@@ -143,15 +144,18 @@ await record('demo', async (storeId) => {
     await shot(next === 'mint' ? 'minted' : 'shielded');
   }
 
+  await amountEncrypted(240_000);
   await say(
-    (await approvesFirst())
-      ? "Pay: the wallet lets the checkout move the customer's cUSDC for an hour. Then the browser encrypts " +
-          `${AMOUNT} with Zama's FHE, and the wallet sends the payment.`
-      : `Pay: the browser encrypts ${AMOUNT} with Zama's FHE, and the wallet sends the payment.`,
+    `The browser has encrypted ${AMOUNT} with Zama's FHE meanwhile. ` +
+      ((await approvesFirst())
+        ? "Pay: the wallet lets the checkout move the customer's cUSDC for an hour, and then sends the payment."
+        : 'Pay: the wallet sends the payment.'),
   );
+  await point(page.locator('#encryption-status'));
   await settle();
+  await shot('encrypted');
   await tap(page.locator('#pay-button'));
-  const paid = await waiting('Encrypting, paying, decrypting', () => payOutcome(420_000));
+  const paid = await waiting('Paying, decrypting', () => payOutcome(420_000));
   log(`pay page: ${paid.title}: ${paid.text}`);
   if (paid.title === 'Nothing moved')
     throw new Error('The payment moved an encrypted zero: the cUSDC balance was short.');

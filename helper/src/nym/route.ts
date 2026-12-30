@@ -47,6 +47,8 @@ export interface RouteLimits {
   readonly answerMs: number;
   /** How long a call has its host to itself; after that the next one goes there as well. */
   readonly aloneMs: number;
+  /** The same for a host that has not answered yet: its name has to be looked up, and a connection opened. */
+  readonly newHostMs: number;
   /** A tunnel is replaced at this age: Nym's Node client stops after about nine hours (nymtech/nym#7557). */
   readonly maxAgeMs: number;
   /** The pause before the next try, after one, two… tunnels in a row that did not come to stand. */
@@ -60,6 +62,7 @@ const LIMITS: RouteLimits = {
   patienceMs: 120_000,
   answerMs: 60_000,
   aloneMs: 2_500,
+  newHostMs: 10_000,
   maxAgeMs: 6 * 3_600_000,
   pausesMs: [0, 0, 5_000, 15_000, 60_000],
   busyPausesMs: [500, 1_000, 2_000, 4_000],
@@ -251,6 +254,8 @@ interface TunnelEvents {
   ended(reason: string): void;
 }
 
+type Start = Extract<ToTunnel, { kind: 'start' }>;
+
 class TunnelEnded extends Error {}
 
 /** One tunnel in its place, from its start to its end. */
@@ -262,12 +267,15 @@ class Tunnel {
   readonly #waiting = new Map<number, PromiseWithResolvers<Response>>();
   /** By host: when the next call may go there. */
   readonly #turns = new Map<string, Promise<void>>();
+  /** The hosts that have answered. A tunnel stands once the chain's node has. */
+  readonly #known: Set<string>;
   #nextId = 1;
   #retired = false;
   #reason: string | undefined;
 
-  constructor(open: OpenPlace, start: ToTunnel, limits: RouteLimits, on: TunnelEvents) {
+  constructor(open: OpenPlace, start: Start, limits: RouteLimits, on: TunnelEvents) {
     this.#limits = limits;
+    this.#known = new Set([new URL(start.nodeUrl).host]);
     const slow = setTimeout(() => {
       this.end(`it did not stand within ${limits.standMs / 1000} s`);
     }, limits.standMs);
@@ -334,13 +342,13 @@ class Tunnel {
     const turn = this.#turns.get(host) ?? Promise.resolve();
     this.#turns.set(
       host,
-      turn.then(() => this.#send(id, call, patience)),
+      turn.then(() => this.#send(id, host, call, patience)),
     );
     return answer.promise;
   }
 
   /** Sends a call whose turn has come, if it is still wanted. Resolves when the next one to its host may go. */
-  #send(id: number, call: Call, patience: AbortSignal): Promise<void> {
+  #send(id: number, host: string, call: Call, patience: AbortSignal): Promise<void> {
     const answer = this.#waiting.get(id);
     if (answer === undefined) return Promise.resolve(); // The tunnel has ended.
     if (patience.aborted) {
@@ -350,7 +358,7 @@ class Tunnel {
       return Promise.resolve();
     }
     return new Promise((next) => {
-      const late = setTimeout(next, this.#limits.aloneMs);
+      const late = setTimeout(next, this.#known.has(host) ? this.#limits.aloneMs : this.#limits.newHostMs);
       const hung = setTimeout(() => {
         this.end('it no longer reacts');
       }, this.#limits.answerMs);
@@ -359,7 +367,10 @@ class Tunnel {
         clearTimeout(hung);
         next();
       };
-      answer.promise.then(done, done);
+      answer.promise.then(() => {
+        this.#known.add(host);
+        done();
+      }, done);
       this.#place.send({ kind: 'call', id, call });
     });
   }

@@ -85,9 +85,10 @@ store it is a box to tick.
 
 1. BTCPay Server makes the invoice: the amount due in cUSDC (priced as USDC), the store's address and a random
    32-byte reference. The checkout's QR code and button open the plugin's pay page.
-2. The customer connects a wallet. Unless it did so in the last hour, the wallet first makes the checkout contract an
-   operator of the customer's cUSDC, for an hour (ERC-7984's version of an allowance).
-3. The browser encrypts the amount with Zama's SDK, and the customer sends
+2. The customer connects a wallet, and the browser encrypts the amount with Zama's SDK while the customer looks at the
+   balances.
+3. The customer presses Pay. Unless it did so in the last hour, the wallet first makes the checkout contract an operator
+   of the customer's cUSDC, for an hour (ERC-7984's version of an allowance). Then it sends
    `pay(token, reference, store, encrypted amount, proof)`. The contract moves the customer's own cUSDC to the store
    and emits `InvoicePaid(reference, store, customer, token, encrypted amount)`.
 4. The plugin reads `InvoicePaid` logs six blocks behind the newest block, finds the invoice by its reference, and
@@ -153,7 +154,7 @@ behind them.
 4. Open the merchant view, linked from the store, and list the store's payments: the amounts are encrypted for
    anyone. With your own address as the store, connect the same wallet and decrypt them.
 5. For the route through Nym, tick *Check out through Nym's mixnet* on the demo store. The pay page then sets up its
-   tunnel, which takes some fifteen seconds, or up to a minute when an exit gives no answer. It shows the exit's
+   tunnel, which takes some twenty seconds, or up to a minute when an exit gives no answer. It shows the exit's
    address, and lists what goes through the tunnel and what does not.
 
 The other half, the store's own server reading the amount and settling the invoice, needs a BTCPay Server with the

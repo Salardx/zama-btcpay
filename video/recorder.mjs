@@ -215,12 +215,30 @@ async function reveal(locator) {
   if (moved) await sleep(900);
 }
 
+/** Runs in the page: onto what can be clicked, and behind the last word of what is there to be read. */
+function spotOf(element) {
+  const box = element.getBoundingClientRect();
+  if (box.width === 0 || box.height === 0) return undefined;
+  let end;
+  if (!element.matches('a, button, input, select, summary')) {
+    const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const words = document.createRange();
+      words.selectNodeContents(texts.currentNode);
+      end = [...words.getClientRects()].at(-1) ?? end;
+    }
+  }
+  const [x, y] = end
+    ? [end.right + 8, end.top + end.height / 2]
+    : [box.left + Math.min(box.width / 2, 140), box.top + box.height / 2];
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
 /** Moves the pointer to `locator`. */
 export async function point(locator) {
   await reveal(locator);
-  const box = await locator.boundingBox();
-  if (box === null) return undefined;
-  const target = { x: Math.round(box.x + Math.min(box.width / 2, 140)), y: Math.round(box.y + box.height / 2) };
+  const target = await locator.evaluate(spotOf);
+  if (target === undefined) return undefined;
   overlay.pointer = target;
   await page.evaluate(({ x, y }) => window.__overlay?.move(x, y), target).catch(() => undefined);
   await sleep(550);
@@ -266,6 +284,16 @@ export async function connectCustomer(timeoutMs) {
     }),
   );
 }
+
+/** Waits for the encrypted amount, which the pay page begins to make once the wallet is connected. */
+export const amountEncrypted = (timeoutMs) =>
+  waiting('Encrypting the amount', () =>
+    poll('the encrypted amount', timeoutMs, async () => {
+      const text = await read(() => document.getElementById('encryption-status')?.textContent);
+      if (text?.includes('not encrypted')) throw new Error(`#encryption-status: ${text}`);
+      return text?.includes('is encrypted') ? text : undefined;
+    }),
+  );
 
 /** Whether the wallet has to approve first: within an hour of an earlier run the checkout is still its operator. */
 export const approvesFirst = async () =>

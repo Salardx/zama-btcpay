@@ -6,6 +6,7 @@
 // Nym (ZAMA_ROUTE=nym, HELPER_ROUTE=nym), and RPC_URL is the address of the wallet node (../helper: npm run wallet-node).
 import {
   AMOUNT,
+  amountEncrypted,
   approvesFirst,
   base,
   card,
@@ -130,6 +131,7 @@ await record('nym', async (storeId) => {
   );
   await settle(300);
   await say("The tunnel stands: BNB Smart Chain's node and Zama's relayer see the mixnet's exit, not this device.");
+  await point(route); // Its text is another one now.
   await settle(1_000);
   await shot('page-route');
   await tap(page.locator('#route summary'));
@@ -146,14 +148,19 @@ await record('nym', async (storeId) => {
   await connectCustomer(TUNNEL_MS);
   await settle(600);
   await shot('pay-connected');
-  const approval = (await approvesFirst()) ? 'the wallet approves the checkout, ' : '';
   await say(
-    `Pay: ${approval}the browser encrypts ${AMOUNT} with Zama's FHE and sends it with its proof to Zama's relayer ` +
-      'through the tunnel, and the wallet pays.',
+    `The browser encrypts ${AMOUNT} with Zama's FHE meanwhile, and sends it with its proof to Zama's relayer through ` +
+      'the tunnel.',
   );
+  await point(page.locator('#encryption-status'));
+  await amountEncrypted(TUNNEL_MS);
+  await point(page.locator('#encryption-status'));
+  await settle();
+  await shot('encrypted');
+  await say(`Pay: the wallet ${(await approvesFirst()) ? 'approves the checkout, and then ' : ''}sends the payment.`);
   await settle();
   await tap(page.locator('#pay-button'));
-  const paid = await waiting('Encrypting, paying, decrypting', () => payOutcome(600_000));
+  const paid = await waiting('Paying, decrypting', () => payOutcome(600_000));
   log(`pay page: ${paid.title}: ${paid.text}`);
   if (paid.title === 'Nothing moved')
     throw new Error('The payment moved an encrypted zero: the cUSDC balance was short.');

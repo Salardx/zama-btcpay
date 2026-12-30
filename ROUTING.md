@@ -23,7 +23,7 @@ Each part sets up a tunnel of its own with Nym's [`mix-fetch`](https://www.npmjs
 | --- | --- | --- |
 | Pay page and merchant page | BNB Smart Chain testnet's node, `bsc-testnet-rpc.publicnode.com` | balances, approvals, receipts, payment logs, the store's delegation, Zama's contracts on that chain |
 | Merchant page; helper, for the plugin | BNB Chain's own testnet node, `bsc-testnet.bnbchain.org` | the blocks whose payment logs the first one has dropped, and their receipts |
-| Pay page | Zama's relayer, `relayer.testnet.zama.org` | the encrypted amount with its proof |
+| Pay page | Zama's relayer, `relayer.testnet.zama.org` | the encrypted amount with its proof, once the wallet is connected |
 | Pay page and merchant page | Zama's relayer | decrypting balances and payments for the wallet that signed the permit |
 | Pay page | Ethereum's test network, `ethereum-sepolia-rpc.publicnode.com` | checking Zama's public key against Zama's contract |
 | Wallet, by way of the wallet node | BNB Chain's own testnet node, `bsc-testnet.bnbchain.org` | nonce, gas, **the signed transactions**, what became of them |
@@ -111,12 +111,19 @@ measurement the merchant page asked the chain's node for four stretches of block
 route, and the list of a day's payments took 66 seconds. Since then:
 
 - the route sends the requests for a host one after the other, each over the open connection. When an answer takes
-  longer than two and a half seconds, about what a new connection takes, the next request goes all the same;
-- the pages put the chain reads of one moment into one JSON-RPC request;
+  longer than two and a half seconds, about what a new connection takes, the next request goes all the same. A host that
+  has not answered yet gets ten, since its name is looked up first;
+- the pages put the chain reads of one moment into one JSON-RPC request, and Zama's SDK is told to ask together what it
+  can;
+- the pay page encrypts the amount as soon as the wallet is connected, while the customer looks at the balances. Before,
+  the customer waited for it after pressing Pay, most of a minute through Nym;
 - the merchant page asks for no more than it needs. Large answers are slow, because a page's connection carries 8 KB per
-  round trip: at more, Nym's module loses part of what is sent. So for a block whose logs the first node has dropped,
-  the page reads the block's transactions and the receipts of those that name the checkout contract, and not the
-  receipts of the whole block, which can take hundreds of kilobytes.
+  round trip: at more,
+  [Nym's module loses part of what is sent, as we reported](https://github.com/nymtech/nym/issues/7569). So for a block
+  whose logs the first node has dropped, the page reads the block's transactions and the receipts of those that name the
+  checkout contract, and not the receipts of the whole block, which can take hundreds of kilobytes. And it has three
+  amounts decrypted at a time: the relayer's answer carries some 30 KB for each, and a call through the tunnel ends
+  after 45 seconds.
 
 The plugin reads such blocks from the second node by their headers, whose filter tells which of them may hold a payment,
 and then the receipts of those. On the direct route it takes up to 1,000 blocks at a time from there. Through Nym, where

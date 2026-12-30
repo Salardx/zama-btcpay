@@ -1,7 +1,8 @@
 import zamaWorkerUrl from '@zama-fhe/sdk/encrypt.worker.js?worker&url';
 
 import bridgeUrl from './worker-bridge.ts?worker&url';
-import { HELLO, type WorkerAnswer, type WorkerCall, type WorkerRefusal } from './zama-worker-messages.ts';
+import { serveWorker } from './worker-calls.ts';
+import { HELLO } from './zama-worker-messages.ts';
 
 /**
  * Zama's encryption worker, whose requests this page does for it. It starts from a blob: URL that loads the bridge and
@@ -21,23 +22,7 @@ export function bridgedZamaWorker(noteRefused: (to: string) => void): Worker {
     if (event.data !== HELLO || port === undefined) return;
     // The SDK listens on the same channel.
     event.stopImmediatePropagation();
-    port.onmessage = ({ data }) => {
-      const message = data as WorkerCall | WorkerRefusal;
-      if ('refused' in message) noteRefused(message.refused);
-      else void serve(message, port);
-    };
+    serveWorker(port, noteRefused);
   });
   return worker;
-}
-
-async function serve({ id, url, method, headers, body }: WorkerCall, port: MessagePort): Promise<void> {
-  let answer: WorkerAnswer;
-  try {
-    const response = await fetch(url, { method, headers, ...(body && { body }) });
-    const { status, statusText } = response;
-    answer = { id, status, statusText, headers: [...response.headers], body: await response.arrayBuffer() };
-  } catch (error) {
-    answer = { id, error: error instanceof Error ? error.message : String(error) };
-  }
-  port.postMessage(answer, answer.error === undefined ? [answer.body] : []);
 }

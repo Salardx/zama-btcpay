@@ -22,6 +22,11 @@ export async function readUntil<T>(
   return value;
 }
 
+/** What `task` brings, or undefined when it takes longer than `ms`: then nobody waits for it any more. */
+export function waitAtMost<T>(ms: number, task: Promise<T>): Promise<T | undefined> {
+  return Promise.race([task, new Promise<undefined>((resolve) => setTimeout(resolve, ms))]);
+}
+
 interface PatienceOptions {
   /** Whether a failure is for good: then nothing is asked again. */
   readonly isFinal?: (error: unknown) => boolean;

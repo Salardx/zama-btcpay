@@ -1,14 +1,15 @@
 import './style.css';
 
-import { erc20Abi, parseEventLogs, type Hex } from 'viem';
-import { getTransaction } from 'viem/actions';
+import { erc20Abi, parseEventLogs, TransactionReceiptNotFoundError, type Hex } from 'viem';
+import { getTransaction, getTransactionReceipt } from 'viem/actions';
 import { bscTestnet } from 'viem/chains';
 
 import { checkoutAbi, mintAbi } from './abi.ts';
+import { ahead } from './ahead.ts';
 import { CHECKOUT, LOG_CHUNK, TOKEN, UNDERLYING } from './config.ts';
 import { clearValue } from './decrypted.ts';
 import { formatAmount, fundingStep, parseInvoice, type Invoice } from './invoice.ts';
-import { patiently, readUntil } from './retry.ts';
+import { patiently, readUntil, waitAtMost } from './retry.ts';
 import { showDirectRoute } from './route-card.ts';
 import { pageRoute } from './route.ts';
 import { createSdk } from './sdk.ts';
@@ -49,11 +50,11 @@ async function start(invoice: Invoice): Promise<void> {
   show('connect');
 
   // Asked for at once: on the route through Nym it is 4.6 MB from the store's server.
-  const encryption = pageRoute().encryption();
+  const encryptionFiles = pageRoute().encryption();
   const wallet = await chooseWallet('wallets', 'connect-status');
   byId('wallets').replaceChildren();
   setText('connect-status', `Connected: ${wallet.address}`);
-  const sdk = createSdk(wallet, await encryption);
+  const sdk = createSdk(wallet, await encryptionFiles);
   const token = sdk.createWrappedToken(TOKEN);
   setText('account', wallet.address);
 
@@ -124,16 +125,58 @@ async function start(invoice: Invoice): Promise<void> {
     return usdc;
   }
 
-  /** Has the wallet let the checkout move the customer's cUSDC, unless it may already. */
-  async function approve(): Promise<void> {
+  /** Reads whether the checkout may move the customer's cUSDC. */
+  async function readOperator(): Promise<boolean> {
     isOperator = await token.isOperator(wallet.address, invoice.checkout);
     render();
-    if (isOperator) return;
+    return isOperator;
+  }
+
+  /** Has the wallet let the checkout move the customer's cUSDC for an hour. */
+  async function approve(): Promise<void> {
     setText('pay-status', 'Confirm in the wallet: let the checkout move your cUSDC for an hour.');
-    await token.setOperator(invoice.checkout);
+    const { txHash: hash } = await token.setOperator(invoice.checkout);
     isOperator = true;
     render();
+    setText('pay-status', 'Your wallet is next…');
+    // The wallet tries the payment at its own node before it shows it, and warns of one that would fail. That node may be
+    // a block behind the page's. It is asked for the receipt: MetaMask answers what is asked of the newest block from the
+    // last one it has looked at. A wallet that does not pass the question on, or takes long, is not waited for.
+    const isKnown = () =>
+      getTransactionReceipt(wallet.walletClient, { hash }).then(
+        () => true,
+        (error: unknown) => !(error instanceof TransactionReceiptNotFoundError),
+      );
+    await waitAtMost(
+      10_000,
+      readUntil(isKnown, (known) => known),
+    );
   }
+
+  /** The encrypted amount with its proof. It is as good as new after a payment that did not go through. */
+  const encrypt = ahead(async () => {
+    setText('encryption-status', 'Encrypting the amount in this browser…');
+    try {
+      // The SDK first checks Zama's key on Ethereum's test network and gives that some 40 seconds, less than the mixnet
+      // can take to replace a tunnel. A second try starts it afresh.
+      const { encryptedValues, inputProof } = await patiently(
+        () =>
+          sdk.encrypt({
+            values: [{ type: 'euint64', value: invoice.amount }],
+            contractAddress: invoice.checkout,
+            userAddress: wallet.address,
+          }),
+        { pausesMs: [2_000] },
+      );
+      const [handle] = encryptedValues;
+      if (handle === undefined) throw new Error('The encryption returned nothing.');
+      setText('encryption-status', 'The amount is encrypted.');
+      return { handle, inputProof };
+    } catch (error) {
+      setText('encryption-status', 'The amount is not encrypted yet. Pay tries again.');
+      throw error;
+    }
+  });
 
   /** Runs one step at a time, and redraws from what the page knows afterwards, whatever happened. */
   function runOne(button: HTMLButtonElement, busyText: string, statusId: string, task: () => Promise<void>): void {
@@ -188,31 +231,22 @@ async function start(invoice: Invoice): Promise<void> {
 
   payButton.addEventListener('click', () => {
     runOne(payButton, 'Paying…', 'pay-status', async () => {
-      await approve();
-      setText('pay-status', 'Encrypting the amount in this browser…');
-      // The SDK first checks Zama's key on Ethereum's test network and gives that some 40 seconds, less than the mixnet
-      // can take to replace a tunnel. A second try starts it afresh.
-      const encrypt = () =>
-        sdk.encrypt({
-          values: [{ type: 'euint64', value: invoice.amount }],
-          contractAddress: invoice.checkout,
-          userAddress: wallet.address,
-        });
-      const [encrypted, after] = await Promise.all([
-        patiently(encrypt, { pausesMs: [2_000] }),
-        patiently(() => publicClient.getBlockNumber({ cacheTime: 0 }), { pausesMs: [2_000] }),
-      ]);
-      const [handle] = encrypted.encryptedValues;
-      if (handle === undefined) throw new Error('The encryption returned nothing.');
-      // The hour of an earlier payment's approval may have ended meanwhile: through the mixnet this took most of a minute.
-      await approve();
+      setText('pay-status', 'Your wallet is next, once the amount is encrypted…');
+      const { handle, inputProof } = await encrypt();
+      setText('pay-status', 'Your wallet is next…');
+      // The approval last: it holds for an hour, and the encryption can take most of a minute through the mixnet.
+      const [after, isApproved] = await patiently(
+        () => Promise.all([publicClient.getBlockNumber({ cacheTime: 0 }), readOperator()]),
+        { pausesMs: [2_000] },
+      );
+      if (!isApproved) await approve();
       setText('pay-status', 'Confirm the payment in the wallet.');
       const receipt = await withoutLeaving(async () => {
         const hash = await wallet.walletClient.writeContract({
           address: invoice.checkout,
           abi: checkoutAbi,
           functionName: 'pay',
-          args: [TOKEN, invoice.ref, invoice.merchant, handle, encrypted.inputProof],
+          args: [TOKEN, invoice.ref, invoice.merchant, handle, inputProof],
           account: wallet.address,
           chain: bscTestnet,
         });
@@ -257,6 +291,8 @@ async function start(invoice: Invoice): Promise<void> {
   show('funds');
   show('pay');
   render();
+  // While the customer looks at the balances, so that nobody waits for it after pressing Pay.
+  void encrypt();
   try {
     await read();
   } catch (error) {

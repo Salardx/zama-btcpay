@@ -43,7 +43,11 @@ export const logsClient = createPublicClient({
 /** Likewise, for the blocks whose receipts that node has dropped. They are large, so fewer of them share a request. */
 export const blocksClient = createPublicClient({
   chain: bscTestnet,
-  transport: http(BLOCKS_RPC_URL, { ...transport, retryCount: 0, batch: transport.batch && { batchSize: 10 } }),
+  transport: http(BLOCKS_RPC_URL, {
+    ...transport,
+    retryCount: 0,
+    batch: transport.batch && { ...transport.batch, batchSize: 10 },
+  }),
 });
 
 interface AnnounceDetail {
@@ -86,8 +90,9 @@ async function useTestnet(provider: EIP1193Provider): Promise<void> {
   try {
     await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId }] });
   } catch (error) {
-    // 4902: the wallet does not know the chain yet.
-    if ((error as { code?: unknown } | null)?.code !== 4902) throw error;
+    // 4902: the wallet does not know the chain yet. MetaMask's phone app wraps the error that says so in another one.
+    const { code, data } = (error ?? {}) as { code?: unknown; data?: { originalError?: { code?: unknown } } };
+    if (code !== 4902 && data?.originalError?.code !== 4902) throw error;
     await provider.request({
       method: 'wallet_addEthereumChain',
       params: [

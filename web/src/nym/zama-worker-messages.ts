@@ -9,6 +9,11 @@ export interface WorkerCall {
   readonly body: ArrayBuffer | undefined;
 }
 
+/** The worker no longer waits for the answer to this call. */
+export interface WorkerLeaving {
+  readonly left: number;
+}
+
 /** A connection that the page's policy refused in the worker. */
 export interface WorkerRefusal {
   readonly refused: string;

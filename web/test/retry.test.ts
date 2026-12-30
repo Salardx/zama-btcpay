@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { patiently, readUntil } from '../src/retry.ts';
+import { patiently, readUntil, waitAtMost } from '../src/retry.ts';
 
 /** A read that returns `answers` in turn, and the delays it was made to wait. */
 function reads(answers: bigint[]) {
@@ -35,6 +35,17 @@ void describe('reading until a confirmed step shows', () => {
     assert.equal(await readUntil(r.read, (usdc) => usdc >= 100n, { tries: 3, sleep: r.sleep }), 0n);
     assert.equal(r.calls(), 3);
     assert.equal(r.waits.length, 2);
+  });
+});
+
+void describe('waiting with an end', () => {
+  void it('brings what comes in time, a failure too', async () => {
+    assert.equal(await waitAtMost(5_000, Promise.resolve('in time')), 'in time');
+    await assert.rejects(waitAtMost(5_000, Promise.reject(new Error('refused'))), /refused/);
+  });
+
+  void it('goes on without what never comes', async () => {
+    assert.equal(await waitAtMost(10, new Promise(() => undefined)), undefined);
   });
 });
 

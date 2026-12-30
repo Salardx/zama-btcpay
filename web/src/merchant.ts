@@ -45,6 +45,8 @@ let merchant: Address | undefined;
 let payments: Payment[] = [];
 let wallet: Wallet | undefined;
 let sdk: ZamaSDK | undefined;
+/** True while the list is read or decrypted: both draw it, so one waits for the other. */
+let isListBusy = false;
 
 const merchantInput = byIdAs('merchant-input', HTMLInputElement);
 const listButton = byIdAs('list-button', HTMLButtonElement);
@@ -65,15 +67,17 @@ if (linkedDelegate !== null && isAddress(linkedDelegate, { strict: false })) {
   byIdAs('delegate-input', HTMLInputElement).value = getAddress(linkedDelegate);
 }
 if (CHECKOUT === undefined) setText('list-status', 'The checkout contract is not deployed on this network yet.');
+// Firefox brings a button back as it was before a reload, switched off too.
+updateListButtons();
 
 byIdAs('lookup', HTMLFormElement).addEventListener('submit', (event) => {
   event.preventDefault();
-  void runStep(listButton, 'Reading the chain…', 'list-status', async () => {
+  onList(listButton, 'Reading the chain…', 'list-status', async () => {
     if (CHECKOUT === undefined) throw new Error('The checkout contract is not deployed on this network yet.');
-    merchant = typedMerchant();
-    payments = await recentPayments(CHECKOUT, merchant, BigInt(byIdAs('days', HTMLSelectElement).value));
+    const typed = typedMerchant();
+    payments = await recentPayments(CHECKOUT, typed, BigInt(byIdAs('days', HTMLSelectElement).value));
+    merchant = typed;
     render();
-    updateButtons();
   });
 });
 
@@ -83,20 +87,26 @@ void chooseWallet('wallets', 'decrypt-status').then((connected) => {
   byId('wallets').replaceChildren();
   setText('decrypt-status', `Connected: ${connected.address}`);
   if (merchantInput.value.trim() === '') merchantInput.value = connected.address;
-  updateButtons();
+  delegateButton.disabled = false;
+  updateListButtons();
 });
 
 decryptButton.addEventListener('click', () => {
-  void runStep(decryptButton, 'Decrypting…', 'decrypt-status', async () => {
+  onList(decryptButton, 'Decrypting…', 'decrypt-status', async () => {
     if (sdk === undefined || wallet === undefined || merchant === undefined) return;
     if (wallet.address !== merchant) throw new Error("Only the merchant can decrypt: connect the merchant's wallet.");
     const readable = payments.filter((p) => p.token === TOKEN);
-    if (readable.length === 0) return;
-    const values = await sdk.decryption.decryptValues(
-      readable.map((p) => ({ encryptedValue: p.amount, contractAddress: TOKEN })),
-    );
-    for (const p of readable) p.clear = clearValue(values, p.amount);
-    render();
+    const { amountsAtOnce } = pageRoute();
+    for (let done = 0; done < readable.length; done += amountsAtOnce) {
+      if (done > 0) setText('decrypt-status', `Decrypted ${done} of ${readable.length} amounts…`);
+      const some = readable.slice(done, done + amountsAtOnce);
+      const values = await sdk.decryption.decryptValues(
+        some.map((p) => ({ encryptedValue: p.amount, contractAddress: TOKEN })),
+      );
+      for (const p of some) p.clear = clearValue(values, p.amount);
+      render();
+    }
+    setText('decrypt-status', '');
   });
 });
 
@@ -153,9 +163,20 @@ function typedDelegate(): Address {
   return getAddress(text);
 }
 
-function updateButtons(): void {
-  decryptButton.disabled = sdk === undefined || payments.length === 0;
-  delegateButton.disabled = sdk === undefined;
+function updateListButtons(): void {
+  listButton.disabled = isListBusy;
+  decryptButton.disabled = isListBusy || sdk === undefined || payments.length === 0;
+}
+
+/** Runs a step that draws the list, one at a time. */
+function onList(button: HTMLButtonElement, busyText: string, statusId: string, task: () => Promise<void>): void {
+  if (isListBusy) return;
+  isListBusy = true;
+  updateListButtons();
+  void runStep(button, busyText, statusId, task).finally(() => {
+    isListBusy = false;
+    updateListButtons();
+  });
 }
 
 /** The merchant's payments in the last `days` days, newest first. */

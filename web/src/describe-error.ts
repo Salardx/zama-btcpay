@@ -1,8 +1,8 @@
 /** A message a person can act on, from whatever a wallet, the SDK or a node threw. */
 export function describeError(error: unknown): string {
-  const { code, shortMessage, details } = (error ?? {}) as Record<string, unknown>;
-  if (code === 4001 || code === 'SIGNING_REJECTED' || code === 'ACTION_REJECTED') return 'Cancelled in the wallet.';
+  if (isRefusal(error)) return 'Cancelled in the wallet.';
   if (!(error instanceof Error)) return String(error);
+  const { shortMessage, details } = error as { shortMessage?: unknown; details?: unknown };
   const text = typeof shortMessage === 'string' ? shortMessage : error.message;
   // viem starts a new line for the reason: 'The contract function "pay" reverted with the following reason:'.
   const [first = text, reason = ''] = text.split('\n');
@@ -12,4 +12,11 @@ export function describeError(error: unknown): string {
     return message;
   }
   return `${message} (${details})`;
+}
+
+/** Whether the person said no in the wallet. viem and Zama's SDK wrap what the wallet threw. */
+function isRefusal(error: unknown): boolean {
+  const { code, cause } = (error ?? {}) as { code?: unknown; cause?: unknown };
+  if (code === 4001 || code === 'SIGNING_REJECTED' || code === 'ACTION_REJECTED') return true;
+  return cause !== undefined && isRefusal(cause);
 }

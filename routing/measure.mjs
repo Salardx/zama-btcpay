@@ -200,6 +200,9 @@ export async function measure({
 
       await page.locator('#wallets button').first().click();
       await shows(page, 'usdc-balance', /USDC/);
+      // The page encrypts meanwhile. Waiting for it here gives every step a time of its own.
+      const encrypted = await shows(page, 'encryption-status', /is (not )?encrypted/);
+      if (/not/.test(encrypted)) throw new Error(encrypted);
       await page.locator('#reveal').click();
       await shows(page, 'cusdc-balance', /cUSDC/);
       for (const step of ['mint', 'shield']) {
@@ -226,11 +229,15 @@ export async function measure({
       const notes = await notesOf(page);
       took('balances', span(notes, ['click', /^wallets$/], ['usdc-balance', /USDC/]));
       took('reveal', span(notes, ['click', /^reveal$/], ['cusdc-balance', /cUSDC/]));
-      took('encryption', span(notes, ['pay-status', /^Encrypting/], ['pay-status', /^Confirm/]));
+      took('encryption', span(notes, ['encryption-status', /^Encrypting/], ['encryption-status', /is encrypted/]));
       took('wallet', span(notes, ['pay-status', /^Confirm the payment/], ['pay-status', /^Sent as/]));
       took('receipt', span(notes, ['pay-status', /^Sent as/], ['done-title', /^Payment sent/]));
       took('amount', span(notes, ['done-title', /^Payment sent/], ['done-title', /^Paid/]));
-      took('payment', span(notes, ['pay-status', /^Encrypting/], ['done-title', /^Paid/]));
+      // An approval holds for an hour, so it is no part of every payment.
+      const approval = ['pay-status', /^Confirm in the wallet/];
+      const isApproving = notes.some(({ id, text }) => id === approval[0] && approval[1].test(text));
+      const approving = isApproving ? span(notes, approval, ['pay-status', /^Confirm the payment/]) : 0;
+      took('payment', span(notes, ['click', /^pay-button$/], ['done-title', /^Paid/]) - approving);
 
       if (result.rounds === 0) await page.screenshot({ path: join(at('./out/'), `${route}.png`), fullPage: true });
       await tryAround('pay', page);

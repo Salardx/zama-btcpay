@@ -47,7 +47,7 @@ export function showNymRoute(page: RoutedPage, { state, exit, tunnels, lastProbl
     lines.push(
       tunnels > 1 && lastProblem !== null
         ? `That tunnel gave out (${lastProblem}). Setting up another through Nym's mixnet…`
-        : "Setting up a tunnel through Nym's mixnet… That takes some fifteen seconds, or up to a minute when an exit " +
+        : "Setting up a tunnel through Nym's mixnet… That takes some twenty seconds, or up to a minute when an exit " +
             'gives no answer. Connect your wallet meanwhile.',
     );
   }
