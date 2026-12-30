@@ -240,7 +240,7 @@ async function start(invoice: Invoice): Promise<void> {
       setText('pay-status', 'Your wallet is next, once the amount is encrypted…');
       const { handle, inputProof } = await encrypt();
       setText('pay-status', 'Your wallet is next…');
-      // The approval last: it holds for an hour, and the encryption can take most of a minute through the mixnet.
+      // The approval last: it holds for an hour, and the encryption can take more than a minute through the mixnet.
       const [after, isApproved] = await patiently(
         () => Promise.all([publicClient.getBlockNumber({ cacheTime: 0 }), readOperator()]),
         { pausesMs: [2_000] },

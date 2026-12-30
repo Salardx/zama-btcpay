@@ -28,7 +28,7 @@ Built for the BNB Privacy Hackathon, Zama and Nym tracks. It runs on BNB Smart C
 | Live demo | [salardx.github.io/zama-btcpay](https://salardx.github.io/zama-btcpay/), on BSC testnet. **No wallet needed:** it brings test wallets for a customer, the store, an accountant and a stranger ([three minutes](#try-the-live-demo)) |
 | Videos | [the plugin at work in BTCPay Server](https://salardx.github.io/zama-btcpay/video/), and [a payment through Nym's mixnet](https://salardx.github.io/zama-btcpay/video/#nym): each under three minutes, with captions and no voice, recorded in GitHub Actions by [`video.yml`](.github/workflows/video.yml) |
 | Routing report | [ROUTING.md](ROUTING.md): every outbound flow, in Nym's mixnet or outside it and why, what stops a bypass, and what real payments measured on both routes |
-| Checkout contract | ConfidentialCheckout [`0x1b852693855373d43D2C0E169e37D6aD88E44855`](https://testnet.bscscan.com/address/0x1b852693855373d43D2C0E169e37D6aD88E44855), BNB Smart Chain testnet (chain 97), [the record of its deployment](contracts/ignition/deployments/chain-97/) |
+| Checkout contract | ConfidentialCheckout [`0x1b852693855373d43D2C0E169e37D6aD88E44855`](https://testnet.bscscan.com/address/0x1b852693855373d43D2C0E169e37D6aD88E44855), BNB Smart Chain testnet (chain 97), [verified on Sourcify](https://repo.sourcify.dev/97/0x1b852693855373d43D2C0E169e37D6aD88E44855) |
 | Token | Zama's confidential USDC on BSC testnet (cUSDCMock) [`0xbD875FBC6048461f703691793049Da082CeF9e78`](https://testnet.bscscan.com/address/0xbD875FBC6048461f703691793049Da082CeF9e78), 6 decimals |
 
 ## For the judges
@@ -247,8 +247,8 @@ The same steps work through Nym's mixnet: tick *Check out through Nym's mixnet* 
 4. Open the merchant view, linked from the store, and list the store's payments: the amounts are encrypted for
    anyone. With your own address as the store, connect the same wallet and decrypt them.
 5. For the route through Nym, tick *Check out through Nym's mixnet* on the demo store. The pay page then sets up its
-   tunnel, which takes some twenty seconds, or a minute or two when an exit gives no answer. It shows the exit's
-   address, and lists what goes through the tunnel and what does not.
+   tunnel, which takes twenty to thirty seconds, or a minute or two when an exit gives no answer. It shows the
+   exit's address, and lists what goes through the tunnel and what does not.
 
 The other half, the store's own server reading the amount and settling the invoice, needs a BTCPay Server with the
 plugin: the video shows it, and [the plugin's section](#btcpay-server-plugin) says how to run it.
