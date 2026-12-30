@@ -81,10 +81,12 @@ test('merges a chapter of less than ten seconds into the one before', () => {
       { kind: 'end', at: s(50) },
     ],
   };
+  const edit = plan(short, 60, T0);
   assert.deepEqual(
-    plan(short, 60, T0).chapters.map((c) => c.title),
+    edit.chapters.map((c) => c.title),
     ['One', 'Two'],
   );
+  assert.deepEqual(edit.tooShort, ['Too short']);
 });
 
 test('refuses a recording without a chapter', () => {

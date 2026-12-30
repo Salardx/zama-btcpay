@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { kindOf } from './hosts.mjs';
+import { kindOf, withKinds } from './hosts.mjs';
 import { checks, duration, render } from './report.mjs';
 
 const NODE = 'bsc-testnet-rpc.publicnode.com';
@@ -25,7 +25,12 @@ const direct = {
   payments: ['0xaa', '0xbb'],
   failures: [],
   flows: { encryption: [14_000, 12_000] },
-  addresses: { page: '192.0.2.1', wallet: '192.0.2.1', server: '192.0.2.1' },
+  dropped: [0, 0],
+  addresses: { pages: ['192.0.2.1', '192.0.2.1'], machine: '192.0.2.1' },
+  pages: [
+    { page: 'merchant', tunnels: 0, isReady: false, sockets: [] },
+    { page: 'pay', tunnels: 0, isReady: false, sockets: [`${NODE}:443`, `${NODE}:443`] },
+  ],
   around: everywhere({ answer: 'HTTP 200' }),
   programs: [
     {
@@ -38,12 +43,12 @@ const direct = {
       route: { name: 'direct' },
     },
   ],
-  tunnels: [],
   names: [
     { name: NODE, times: 3 },
     { name: NODE, port: 443, times: 2 },
   ],
 };
+const ENTRANCES = ['validator.nymtech.net:443', 'gateway.example:9001'];
 const guarded = (name) => ({
   name,
   opened: [],
@@ -51,7 +56,7 @@ const guarded = (name) => ({
     { way: 'https.get', error: REFUSED },
     { way: 'net.connect', error: REFUSED },
   ],
-  route: { name: 'nym', tunnels: 2, answered: 40, unanswered: 0 },
+  route: { name: 'nym', tunnels: 2, answered: 40, unanswered: 0, connections: ENTRANCES },
 });
 const nym = {
   ...direct,
@@ -59,13 +64,15 @@ const nym = {
   startedAt: '2026-12-30T08:10:00.000Z',
   payments: ['0xcc', '0xdd'],
   flows: { 'tunnel, a page': [27_000, 41_000, 29_000], encryption: [31_000, 28_000] },
-  addresses: { page: '203.0.113.7', wallet: '203.0.113.8', server: '203.0.113.9' },
+  dropped: [2, 4],
+  addresses: { pages: ['203.0.113.7', '203.0.113.6'], wallet: '203.0.113.8', server: '203.0.113.9' },
   around: [...everywhere(refused), { where: "the tunnel's frame", way: XHR, ...refused }],
   programs: [guarded('helper'), guarded('wallet node')],
-  tunnels: [
-    { page: 'merchant', tunnels: 1 },
-    { page: 'pay', tunnels: 2 },
-    { page: 'merchant', tunnels: 1 },
+  pages: [
+    { page: 'merchant', tunnels: 1, isReady: true, sockets: ['gateway.example:9001'] },
+    { page: 'pay', tunnels: 2, isReady: true, sockets: ['other-gateway.example:9001', '198.51.100.4:9001'] },
+    // Its tunnel never came to stand, and the round was done again.
+    { page: 'merchant', tunnels: 1, isReady: false, sockets: [] },
   ],
   names: [
     { name: 'validator.nymtech.net', times: 2 },
@@ -73,9 +80,14 @@ const nym = {
     // The query for a gateway's address, and the connection to it.
     { name: 'gateway.example', times: 2 },
     { name: 'gateway.example', port: 9001, times: 1 },
+    { name: '_9001._https.gateway.example', times: 1 },
+    { name: '_9001._https.Gateway.example.a1b2c3.gx.internal.cloudapp.net', times: 1 },
     { name: 'github.com', times: 1 },
+    { name: 'github.com.a1b2c3.gx.internal.cloudapp.net', times: 1 },
   ],
 };
+/** The pages of the Nym route, with the one at `index` changed. */
+const pagesWith = (index, changes) => ({ pages: nym.pages.with(index, { ...nym.pages[index], ...changes }) });
 const failing = (changes, control = direct) =>
   checks(control, { ...nym, ...changes })
     .filter(({ passed }) => !passed)
@@ -85,7 +97,15 @@ test('passes a run in which everything went through Nym', () => {
   assert.deepEqual(failing({}), []);
   const { text, passed } = render(direct, nym, 'https://github.com/o/r/actions/runs/1');
   assert.equal(passed, true);
-  assert.match(text, /All 13 checks passed\./);
+  assert.match(text, /All 15 checks passed\./);
+  assert.match(
+    text,
+    /from the pay page \| the machine's own: 192\.0\.2\.1 \| Nym's exits: 203\.0\.113\.7, 203\.0\.113\.6 \| PASS/,
+  );
+  assert.match(
+    text,
+    /the wallet node \| the machine's own \(asked by the measuring program\): [\d.]+ \| Nym's exit: 203\.0\.113\.8 \|/,
+  );
   assert.match(
     text,
     /From the helper and the wallet node to [^|]+ \| 2 of 2 reached it \| the guard refused all 4 \| PASS/,
@@ -98,21 +118,55 @@ test('passes a run in which everything went through Nym', () => {
   assert.match(text, /\| `bsc-testnet-rpc\.publicnode\.com` \| [^|]+ \| 5 \| 0 \|/);
   assert.match(text, /entry gateways: `gateway\.example:9001`, `validator\.nymtech\.net`\n/);
   assert.match(text, /the browser's own: `github\.com`\n/);
-  assert.match(text, /3 pages went through Nym: 2 with one tunnel each; 1 met an exit that gave no answer/);
+  // The page whose tunnel never stood is not one of them.
+  assert.match(text, /\n2 pages went through Nym: 1 with one tunnel each; 1 met an exit that gave no answer/);
+  assert.match(
+    text,
+    /\| only Nym's directory and gateways: validator\.nymtech\.net:443, gateway\.example:9001 \| PASS/,
+  );
+  assert.match(
+    text,
+    /by the browser \| 2, to bsc-testnet-rpc\.publicnode\.com:443 \| 3 in 3 pages, all to Nym's entry gateways \| PASS/,
+  );
+  assert.match(text, /had dropped their logs: none on the\ndirect route, 2 to 4 through Nym\./);
   assert.doesNotMatch(text, /failed/);
   assert.doesNotMatch(text, /undefined|NaN/);
 });
 
 test('fails when anything went around the mixnet', () => {
-  for (const name of [`${NODE}.internal.example`, 'bsc-testnet.bnbchain.org', 'relayer.mainnet.zama.org']) {
+  const leaks = [
+    `${NODE}.internal.example`,
+    `_443._https.${NODE}.a1b2c3.gx.internal.cloudapp.net`,
+    'bsc-testnet.bnbchain.org',
+    'relayer.mainnet.zama.org',
+  ];
+  for (const name of leaks) {
     const names = [...nym.names, { name, times: 1 }];
     assert.equal(failing({ names }).length, 1);
     const { text } = render(direct, { ...nym, names });
-    assert.match(text, /\*\*1 of 13 checks failed\.\*\*[^]+\*\*FAIL\*\*/);
+    assert.match(text, /\*\*1 of 15 checks failed\.\*\*[^]+\*\*FAIL\*\*/);
     assert.match(text, /\| `[^`|]+` \| [^|]+ \| \d+ \| 1 \|/, name);
   }
-  for (const place of ['page', 'wallet', 'server'])
-    assert.equal(failing({ addresses: { ...nym.addresses, [place]: direct.addresses[place] } }).length, 1);
+  const { machine } = direct.addresses;
+  // One page that shows the machine's address is one too many.
+  for (const own of [{ pages: ['203.0.113.7', machine] }, { wallet: machine }, { server: machine }])
+    assert.equal(failing({ addresses: { ...nym.addresses, ...own } }).length, 1);
+  // Or one whose answer had none.
+  assert.equal(failing({ addresses: { ...nym.addresses, pages: ['203.0.113.7', null] } }).length, 1);
+  // Nor may one show any other address that the machine was seen with.
+  const twoWays = { ...direct, addresses: { pages: [machine, '192.0.2.2'], machine } };
+  assert.equal(failing({ addresses: { ...nym.addresses, wallet: '192.0.2.2' } }, twoWays).length, 1);
+  // Nothing on the wire would name these: the first has no name, and the second is the node's own.
+  for (const to of ['9.9.9.9:443', `${NODE}:443`, '2001:db8::1:443', NODE]) {
+    const helper = guarded('helper');
+    helper.route = { ...helper.route, connections: [...ENTRANCES, to] };
+    assert.equal(failing({ programs: [helper, guarded('wallet node')] }).length, 1, to);
+    for (const [index, { sockets }] of nym.pages.entries())
+      assert.equal(failing(pagesWith(index, { sockets: [...sockets, to] })).length, 1, to);
+  }
+  // Behind the port of Nym's gateways the node would be no gateway either, and a gateway takes no other port.
+  for (const to of [`${NODE}:9001`, 'gateway.example:443'])
+    assert.equal(failing(pagesWith(0, { sockets: ['gateway.example:9001', to] })).length, 1, to);
   for (const outcome of [
     { answer: 'HTTP 200' },
     // A connection that failed for another reason is not one that the policy refused.
@@ -146,9 +200,19 @@ test('fails a check that could not have found anything', () => {
   assert.equal(failing({ around: undefined }).length, nym.around.length);
   for (const [index] of nym.around.entries())
     assert.equal(failing({ around: nym.around.toSpliced(index, 1) }).length, 1);
-  assert.equal(failing({ programs: undefined }).length, 2);
-  assert.equal(failing({ programs: [guarded('helper')] }).length, 2);
+  assert.equal(failing({ programs: undefined }).length, 3);
+  assert.equal(failing({ programs: [guarded('helper')] }).length, 3);
   assert.equal(failing({ programs: [guarded('helper'), { ...guarded('wallet node'), tried: [] }] }).length, 2);
+  // A tunnel has a gateway: a guard that saw only the directory did not see it all.
+  for (const connections of [undefined, [], ENTRANCES.slice(0, 1)]) {
+    const node = guarded('wallet node');
+    node.route = { ...node.route, connections };
+    assert.equal(failing({ programs: [guarded('helper'), node] }).length, 1);
+  }
+  // Every page that worked has a gateway: a browser that told of none for one of them did not tell all.
+  for (const changes of [pagesWith(0, { sockets: [] }), { pages: nym.pages.slice(2) }, { pages: [] }])
+    assert.equal(failing(changes).length, 1);
+  assert.equal(failing({}, { ...direct, pages: direct.pages.slice(0, 1) }).length, 1);
   assert.equal(failing({ names: null }).length, 1);
   // A capture that heard nothing of Nym was deaf, and names that hide others could hide a leak.
   assert.equal(failing({ names: [{ name: 'github.com', times: 1 }] }).length, 1);
@@ -157,6 +221,9 @@ test('fails a check that could not have found anything', () => {
   assert.equal(failing({ addresses: {} }).length, 3);
   // Nor does a check count whose control on the direct route found nothing.
   assert.equal(failing({}, { ...direct, names: [] }).length, 1);
+  assert.equal(failing({}, { ...direct, addresses: { pages: ['192.0.2.1'] } }).length, 2);
+  for (const pages of [[], ['192.0.2.1', null]])
+    assert.equal(failing({}, { ...direct, addresses: { ...direct.addresses, pages } }).length, 1);
   assert.equal(failing({}, { ...direct, around: direct.around.slice(1) }).length, 1);
   assert.equal(
     failing({}, { ...direct, around: direct.around.with(0, { where: 'the pay page', way: XHR }) }).length,
@@ -170,10 +237,15 @@ test('tells of the rounds that failed on either route', () => {
   const again = render({ ...direct, failures: ['the payment: nothing after 600 s'] }, nym).text;
   assert.match(
     again,
-    /On the direct route, 1 round failed and had to be done again: the payment: nothing after 600 s\./,
+    /On the direct route, 1 round failed and had to be done again: the payment: nothing after 600 s\. The times below/,
   );
   const left = render(direct, { ...nym, rounds: 1, failures: ['one', 'two', 'three'] }).text;
   assert.match(left, /On the route through Nym, 3 rounds failed, which left 1 of 2: one; two; three\./);
+});
+
+test('says when a list was never measured', () => {
+  const { text } = render({ ...direct, dropped: [] }, { ...nym, dropped: [3] });
+  assert.match(text, /had dropped their logs: not measured on the\ndirect route, 3 through Nym\./);
 });
 
 test('gives medians, with the range when there is one', () => {
@@ -194,4 +266,8 @@ test('knows the names on the wire', () => {
   assert.equal(kindOf('api.github.com', 443), 'other');
   assert.equal(kindOf('notzama.org', 443), 'other');
   assert.equal(kindOf('mozilla.cloudflare-dns.com', 443), 'hiding');
+  // Whatever a resolver appends, and whatever of it is cut off again: a name of theirs is one.
+  for (const suffix of ['', '.internal.example', '.gx.internal.cloudapp.net', '.a1b2c3.gx.internal.cloudapp.net'])
+    for (const name of [`relayer.testnet.zama.org${suffix}`, `_443._https.${NODE}${suffix}`])
+      assert.equal(withKinds([{ name, times: 1 }])[0].kind, 'routed', name);
 });

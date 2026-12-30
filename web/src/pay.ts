@@ -124,6 +124,17 @@ async function start(invoice: Invoice): Promise<void> {
     return usdc;
   }
 
+  /** Has the wallet let the checkout move the customer's cUSDC, unless it may already. */
+  async function approve(): Promise<void> {
+    isOperator = await token.isOperator(wallet.address, invoice.checkout);
+    render();
+    if (isOperator) return;
+    setText('pay-status', 'Confirm in the wallet: let the checkout move your cUSDC for an hour.');
+    await token.setOperator(invoice.checkout);
+    isOperator = true;
+    render();
+  }
+
   /** Runs one step at a time, and redraws from what the page knows afterwards, whatever happened. */
   function runOne(button: HTMLButtonElement, busyText: string, statusId: string, task: () => Promise<void>): void {
     if (busy) return;
@@ -177,10 +188,7 @@ async function start(invoice: Invoice): Promise<void> {
 
   payButton.addEventListener('click', () => {
     runOne(payButton, 'Paying…', 'pay-status', async () => {
-      if (!(await token.isOperator(wallet.address, invoice.checkout))) {
-        setText('pay-status', 'Confirm in the wallet: let the checkout move your cUSDC for an hour.');
-        await token.setOperator(invoice.checkout);
-      }
+      await approve();
       setText('pay-status', 'Encrypting the amount in this browser…');
       // The SDK first checks Zama's key on Ethereum's test network and gives that some 40 seconds, less than the mixnet
       // can take to replace a tunnel. A second try starts it afresh.
@@ -196,6 +204,8 @@ async function start(invoice: Invoice): Promise<void> {
       ]);
       const [handle] = encrypted.encryptedValues;
       if (handle === undefined) throw new Error('The encryption returned nothing.');
+      // The hour of an earlier payment's approval may have ended meanwhile: through the mixnet this took most of a minute.
+      await approve();
       setText('pay-status', 'Confirm the payment in the wallet.');
       const receipt = await withoutLeaving(async () => {
         const hash = await wallet.walletClient.writeContract({

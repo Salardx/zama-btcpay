@@ -1,24 +1,25 @@
 name: Demo video
 
-# Records the demo video (video/): BTCPay Server 2.4.7 with the cUSDC plugin and the decryption helper start inside the
-# runner, on a PostgreSQL service container; a browser with a test wallet goes through the store's delegation, a
-# customer's payment and the merchant view on BNB Smart Chain testnet, with Zama's relayer. Unlike the build workflow,
-# this one uses a real testnet and holds keys: the customer's (the EVM_DEMO_PAYER_KEY secret, a BNB Smart Chain testnet
-# key holding at least 0.002 tBNB, testnet money only) and two made for the run and dropped with it: the store's, inside the
-# recorder, which receives the test payment and a little tBNB for its delegation, and the helper's, which holds nothing.
+# Records the two demo videos (video/): BTCPay Server 2.4.7 with the cUSDC plugin and the decryption helper start inside
+# the runner, on a PostgreSQL service container; a browser with a test wallet goes through the store's delegation, a
+# customer's payment and the merchant view on BNB Smart Chain testnet, with Zama's relayer. The second job records a
+# payment on the route through Nym's mixnet. Unlike the build workflow, this one uses a real testnet and holds keys:
+# the customer's (the EVM_DEMO_PAYER_KEY secret, a BNB Smart Chain testnet key holding at least 0.004 tBNB, testnet money
+# only) and two made for each recording and dropped with it: the store's, inside the recorder, which receives the test
+# payment and a little tBNB for its delegation, and the helper's, which holds nothing.
 #
-# On demand only, since every run spends a little tBNB. The video, its chapters, the screenshots and the logs are kept
-# as the artifact zama-btcpay-video; the unedited recording as zama-btcpay-video-raw.
+# On demand only, since every run spends a little tBNB. Each video, its chapters, the screenshots and the logs are kept
+# as an artifact, zama-btcpay-video and zama-btcpay-video-nym; the unedited recordings under the same names with -raw.
 
 on:
   workflow_dispatch:
     inputs:
       repo_url:
-        description: Code link for the closing card (https://…)
+        description: Code link for the closing cards (https://…)
         required: false
         default: ""
       demo_url:
-        description: Live demo link for the closing card (https://…)
+        description: Live demo link for the closing cards (https://…)
         required: false
         default: ""
 
@@ -32,8 +33,21 @@ concurrency:
 
 jobs:
   record:
+    name: Record, ${{ matrix.route }} route
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      # Both pay from the customer's account, so one after the other; if one fails, it can be run again alone.
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - route: direct
+            script: record.mjs
+            artifact: zama-btcpay-video
+          - route: nym
+            script: record-nym.mjs
+            artifact: zama-btcpay-video-nym
     services:
       postgres:
         image: postgres:16-alpine
@@ -80,6 +94,8 @@ jobs:
           node --test
       - name: Start the decryption helper
         working-directory: helper
+        env:
+          HELPER_ROUTE: ${{ matrix.route }}
         run: |
           # A key and a token for this run only. The key holds nothing; the store delegates to it in the video.
           key=$(node src/keygen.ts | sed -n 's/^HELPER_DELEGATE_KEY=//p')
@@ -94,10 +110,17 @@ jobs:
             sleep 1
           done
           echo "The helper did not start."; cat ../video/out/helper.log; exit 1
+      - name: Start the customer's wallet node
+        if: ${{ matrix.route == 'nym' }}
+        working-directory: helper
+        run: |
+          nohup npm run wallet-node > ../video/out/wallet-node.log 2>&1 &
+          echo "RPC_URL=http://127.0.0.1:8597" >> "$GITHUB_ENV"
       - name: Start BTCPay Server
         working-directory: video
         env:
           ZAMA_HELPER_URL: http://127.0.0.1:8790
+          ZAMA_ROUTE: ${{ matrix.route }}
         run: |
           nohup dotnet run --project ../plugin/demo/DemoHost --no-build > out/btcpay.log 2>&1 &
           for i in $(seq 1 60); do
@@ -107,11 +130,13 @@ jobs:
           echo "BTCPay Server did not start."; tail -80 out/btcpay.log; exit 1
       - name: Record
         working-directory: video
+        # A step that runs out of time fails, and those below still run; a job that does is cancelled whole.
+        timeout-minutes: 30
         env:
           PAYER_KEY: ${{ secrets.EVM_DEMO_PAYER_KEY }}
           CARD_REPO_URL: ${{ inputs.repo_url }}
           CARD_DEMO_URL: ${{ inputs.demo_url }}
-        run: node record.mjs
+        run: node ${{ matrix.script }}
       - name: Edit and encode the video
         if: ${{ !cancelled() && hashFiles('video/out/raw.webm') != '' }}
         working-directory: video
@@ -119,7 +144,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: zama-btcpay-video
+          name: ${{ matrix.artifact }}
           path: |
             video/out/
             !video/out/raw.webm
@@ -127,7 +152,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: zama-btcpay-video-raw
+          name: ${{ matrix.artifact }}-raw
           path: video/out/raw.webm
           retention-days: 7
           if-no-files-found: ignore

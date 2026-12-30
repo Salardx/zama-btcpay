@@ -36,8 +36,8 @@ export interface WalletServerOptions {
  * log carries names of methods and durations: never an address or a transaction.
  */
 export function createWalletServer({ route, nodeUrl, log }: WalletServerOptions): Server {
-  async function ask(body: string): Promise<Reply> {
-    const response = await route.fetch(nodeUrl, { method: 'POST', headers: JSON_TYPE, body });
+  async function ask(body: string, signal: AbortSignal | null = null): Promise<Reply> {
+    const response = await route.fetch(nodeUrl, { method: 'POST', headers: JSON_TYPE, body, signal });
     return { status: response.status, body: await response.text() };
   }
 
@@ -57,12 +57,13 @@ export function createWalletServer({ route, nodeUrl, log }: WalletServerOptions)
   /**
    * Passes one request on. The answer to a transaction can be lost on its way back: the route then asks again, and a node
    * refuses what it already has ("already known", or "nonce too low" once it is in a block). A wallet that took this for a
-   * failure might have its owner pay twice, so what counts is whether the node has the transaction.
+   * failure might have its owner pay twice, so what counts is whether the node has the transaction. A question ends when
+   * the wallet has `left`; a transaction goes out all the same.
    */
-  async function pass(call: unknown, text = JSON.stringify(call)): Promise<Reply> {
+  async function pass(call: unknown, left: AbortSignal, text = JSON.stringify(call)): Promise<Reply> {
     const id = idOf(call);
-    const reply = await ask(text).catch((error: unknown) => failure(id, error));
     const raw = transactionIn(call);
+    const reply = await ask(text, raw === undefined ? left : null).catch((error: unknown) => failure(id, error));
     const answer = parse(reply.body);
     if (raw === undefined || (isObject(answer) && typeof answer.result === 'string')) return reply;
     const hash = keccak256(raw);
@@ -70,11 +71,11 @@ export function createWalletServer({ route, nodeUrl, log }: WalletServerOptions)
   }
 
   /** Passes a batch on, whole; with a transaction in it call by call, so that it is looked up as well. */
-  async function passBatch(calls: readonly unknown[], text: string): Promise<Reply> {
-    if (!calls.some(transactionIn)) return ask(text).catch((error: unknown) => failure(null, error));
+  async function passBatch(calls: readonly unknown[], left: AbortSignal, text: string): Promise<Reply> {
+    if (!calls.some(transactionIn)) return ask(text, left).catch((error: unknown) => failure(null, error));
     const replies = await Promise.all(
       calls.map(async (call) => {
-        const reply = await pass(call);
+        const reply = await pass(call, left);
         const answer = parse(reply.body);
         if (isObject(answer) && ('result' in answer || isObject(answer.error))) return reply;
         return failure(idOf(call), new Error(`The chain's node answered with HTTP ${reply.status}.`));
@@ -83,7 +84,7 @@ export function createWalletServer({ route, nodeUrl, log }: WalletServerOptions)
     return { status: 200, body: `[${replies.map(({ body }) => body).join(',')}]` };
   }
 
-  async function answer(req: IncomingMessage): Promise<Reply> {
+  async function answer(req: IncomingMessage, left: AbortSignal): Promise<Reply> {
     if (!isFromThisMachine(req)) return { status: 403, body: '{"error":"Not for websites."}', note: 'a website' };
     if (req.method === 'GET') return { status: 200, body: JSON.stringify(route.status()) };
     if (req.method === 'OPTIONS') return { status: 204, body: '' };
@@ -94,14 +95,18 @@ export function createWalletServer({ route, nodeUrl, log }: WalletServerOptions)
     if (typeof call !== 'object' || call === null) {
       return { status: 400, body: '{"error":"Send JSON-RPC."}', note: 'not a request' };
     }
-    const reply = Array.isArray(call) ? await passBatch(call, text) : await pass(call, text);
+    const reply = Array.isArray(call) ? await passBatch(call, left, text) : await pass(call, left, text);
     const { method } = isObject(call) ? call : { method: 'batch' };
     return { ...reply, note: typeof method === 'string' && /^\w{1,60}$/.test(method) ? method : 'a request' };
   }
 
   return createServer((req, res) => {
     const started = performance.now();
-    answer(req)
+    const wallet = new AbortController();
+    res.once('close', () => {
+      wallet.abort();
+    });
+    answer(req, wallet.signal)
       .then(({ status, body, note }) => {
         const headers = { ...JSON_TYPE, 'cache-control': 'no-store', ...(status !== 403 && leaveFor(req)) };
         res.writeHead(status, headers).end(body);

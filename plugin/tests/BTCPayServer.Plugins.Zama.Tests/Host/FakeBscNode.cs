@@ -29,6 +29,12 @@ internal sealed class FakeBscNode(ZamaSettings settings) : LoopbackServer
     int transactions;
     int direct;
 
+    /// <summary>Whether its logs name their block's time, as those of newer nodes do.</summary>
+    public bool NamesTimes { get; set; } = true;
+
+    /// <summary>The hash of the next payment's transaction.</summary>
+    public string NextTransaction => Hash($"transaction {transactions + 1}");
+
     /// <summary>How many requests came to the node itself, not by way of the helper.</summary>
     public int Direct => Volatile.Read(ref direct);
 
@@ -73,7 +79,8 @@ internal sealed class FakeBscNode(ZamaSettings settings) : LoopbackServer
             for (var i = 0; i < payments.Length; i++)
             {
                 var payment = payments[i];
-                var transaction = Hash($"transaction {++transactions}");
+                var transaction = NextTransaction;
+                transactions++;
                 logs.Add(new JsonObject
                 {
                     ["address"] = settings.Checkout,
@@ -81,6 +88,7 @@ internal sealed class FakeBscNode(ZamaSettings settings) : LoopbackServer
                     ["data"] = "0x" + EvmFormat.WordFromAddress(payment.Token)[2..] + payment.Handle[2..],
                     ["blockNumber"] = EvmFormat.Quantity(block),
                     ["blockHash"] = Hash($"block {block}"),
+                    ["blockTimestamp"] = NamesTimes ? EvmFormat.Quantity(time.ToUnixTimeSeconds()) : null,
                     ["transactionHash"] = transaction,
                     ["transactionIndex"] = EvmFormat.Quantity(i),
                     ["logIndex"] = EvmFormat.Quantity(i),
@@ -136,13 +144,13 @@ internal sealed class FakeBscNode(ZamaSettings settings) : LoopbackServer
         }
     }
 
-    /// <summary>A block's header as far as the plugin reads it: its number and its time.</summary>
+    /// <summary>A block's header as far as the plugin reads it: its number and its time, which goes back 0.45 s a block.</summary>
     JsonObject? Block(long number) => number > head
         ? null
         : new JsonObject
         {
             ["number"] = EvmFormat.Quantity(number),
-            ["timestamp"] = EvmFormat.Quantity(blockTimes.GetValueOrDefault(number, DateTimeOffset.UtcNow).ToUnixTimeSeconds()),
+            ["timestamp"] = EvmFormat.Quantity(blockTimes.GetValueOrDefault(number, DateTimeOffset.UtcNow.AddSeconds((number - head) * 0.45)).ToUnixTimeSeconds()),
         };
 
     JsonArray Logs(JsonObject filter)

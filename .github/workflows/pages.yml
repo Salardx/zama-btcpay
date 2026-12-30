@@ -3,9 +3,9 @@ name: Live demo
 # Builds the demo store, the pay page and the merchant page (web/) and publishes them on GitHub Pages, where they talk
 # to BNB Smart Chain testnet from the visitor's browser, directly or through Nym's mixnet (the pages share the helper's
 # tunnel code, helper/src/nym/). The build reads the checkout contract's address from
-# contracts/ignition/deployments/chain-97. The site also carries the demo video's page (video/page/) at video/, with the
-# video, its poster and its chapters taken from the latest successful "Demo video" run started from the Actions page on
-# main (never a pull request's run), so the video never enters web/ (the plugin embeds web/dist). Such a recording
+# contracts/ignition/deployments/chain-97. The site also carries the demo videos' page (video/page/) at video/, with the
+# videos, their posters and chapters taken from the latest successful "Demo video" run started from the Actions page on
+# main (never a pull request's run), so no video ever enters web/ (the plugin embeds web/dist). Such a recording
 # republishes the site when it finishes. The repository's Pages source must be "GitHub Actions".
 
 on:
@@ -15,6 +15,7 @@ on:
       - "web/**"
       - "helper/src/nym/**"
       - "video/page/**"
+      - "video/publish.mjs"
       - "contracts/ignition/deployments/**"
       - ".github/workflows/pages.yml"
   workflow_run:
@@ -55,7 +56,7 @@ jobs:
         run: npm ci
       - name: Build
         run: npm run build
-      - name: Assemble the site, with the latest demo video
+      - name: Assemble the site, with the latest demo videos
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,31 +71,21 @@ jobs:
             echo "No successful recording yet: the site goes out without the video page."
             exit 0
           fi
-          kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.name == "zama-btcpay-video" and .expired == false)] | length')
-          if [ "$kept" = "0" ]; then
+          # A job that was run again has left two artifacts of a name: the newer one counts.
+          kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '
+            [.artifacts[] | select(.expired == false and (.name | test("^zama-btcpay-video(-nym)?$")))]
+            | group_by(.name)[] | max_by(.id) | "\(.name) \(.id)"')
+          if ! grep -q "^zama-btcpay-video " <<< "$kept"; then
             echo "::warning::The video artifact of run $run has expired: the site goes out without the video page; a new recording brings it back."
             exit 0
           fi
-          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name zama-btcpay-video --dir video-artifact ||
-            { sleep 15; rm -rf video-artifact; gh run download "$run" --repo "$GITHUB_REPOSITORY" --name zama-btcpay-video --dir video-artifact; }
-          if [ ! -f video-artifact/zama-btcpay-demo.mp4 ]; then
-            echo "::error::The video artifact of run $run holds no zama-btcpay-demo.mp4."
-            exit 1
-          fi
-          # Only the video, its poster and its chapters go out; the artifact's logs and screenshots stay with the run.
-          mkdir _site/video
-          cp video/page/index.html video-artifact/zama-btcpay-demo.mp4 _site/video/
-          if [ -f video-artifact/thumbnail.png ]; then cp video-artifact/thumbnail.png _site/video/; fi
-          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run" node -e '
-            const fs = require("node:fs");
-            let assembled = {};
-            try {
-              assembled = JSON.parse(fs.readFileSync("video-artifact/assembled.json", "utf8"));
-            } catch {}
-            const chapters = (assembled.chapters ?? []).map(({ t, title }) => ({ t, title }));
-            fs.writeFileSync("_site/video/video.json", JSON.stringify({ run: process.env.RUN_URL, chapters }));
-          '
-          echo "The video page carries the video of run $run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          mkdir videos
+          while read -r name id; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$name.zip" ||
+              { sleep 15; gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$name.zip"; }
+            unzip -q "$name.zip" -d "videos/$name"
+          done <<< "$kept"
+          node video/publish.mjs videos _site/video "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

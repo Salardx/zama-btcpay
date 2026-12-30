@@ -35,7 +35,7 @@ public sealed class ZamaWatch
     }
 }
 
-/// <summary>What the listener last saw, for the store's page; <c>Dropped</c>: blocks whose receipts the node no longer has.</summary>
+/// <summary>What the listener last saw, for the store's page; <c>Missed</c>: blocks passed over and not read yet, which may hold a payment.</summary>
 public sealed record ZamaListenerStatus(
     DateTimeOffset At,
     bool NodeOk,
@@ -44,7 +44,7 @@ public sealed record ZamaListenerStatus(
     int WaitingForDecryption,
     string? Problem,
     bool Resting = false,
-    IReadOnlyList<long>? Dropped = null);
+    IReadOnlyList<MissedSpan>? Missed = null);
 
 public sealed class ZamaStatus
 {

@@ -6,7 +6,9 @@ using BTCPayServer.Events;
 using BTCPayServer.Plugins.Zama.Evm;
 using BTCPayServer.Plugins.Zama.Payments;
 using BTCPayServer.Services.Invoices;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Newtonsoft.Json;
 
 namespace BTCPayServer.Plugins.Zama.Services;
 
@@ -24,6 +26,15 @@ public sealed class PendingPayment
     public DateTimeOffset BlockTime { get; init; }
     public DateTimeOffset FirstSeen { get; init; }
     public string? LastProblem { get; set; }
+    /// <summary>When its decryption is tried again; not saved, for after a start each is tried at once.</summary>
+    [JsonIgnore]
+    public DateTimeOffset TryAt { get; set; }
+    /// <summary>Whether it is asked for alone, since a request for it and others failed, maybe for one of them; not saved either.</summary>
+    [JsonIgnore]
+    public bool IsAlone { get; set; }
+    /// <summary>When it first failed since the server's start.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? FailsSince { get; set; }
 }
 
 /// <summary>
@@ -44,126 +55,103 @@ public sealed class ZamaPaymentRecorder(
     TimeProvider clock,
     ILogger<ZamaPaymentRecorder> logger) : IZamaPayments
 {
-    /// <summary>How long a payment may wait for its decryption before the listener gives it up, in the log.</summary>
-    public static readonly TimeSpan GiveUpAfter = TimeSpan.FromDays(30);
+    public async Task<IReadOnlyList<OfferedInvoice>> InvoicesAsync(DateTimeOffset since, CancellationToken cancellationToken)
+    {
+        // A server may have many others: BTCPay's index of tracked destinations tells which invoices offer cUSDC.
+        var pmi = ZamaSettings.PaymentMethodId.ToString();
+        await using var db = invoices.DbContextFactory.CreateContext();
+        var rows = await db.Invoices.AsNoTracking()
+            .Where(invoice => (invoice.Created >= since || Data.InvoiceData.IsPending(invoice.Status))
+                              && invoice.AddressInvoices.Any(tracked => tracked.PaymentMethodId == pmi))
+            .ToListAsync(cancellationToken);
+        return [.. rows.Select(TryRead).OfType<InvoiceEntity>()
+            .Select(invoice => new OfferedInvoice(invoice.InvoiceTime, invoice.ExpirationTime, invoice.MonitoringExpiration))];
+    }
 
-    public async Task<IReadOnlyList<(DateTimeOffset Expiration, DateTimeOffset MonitoringExpiration)>> OpenInvoicesAsync(CancellationToken cancellationToken) =>
-        (await invoices.GetMonitoredInvoices(ZamaSettings.PaymentMethodId, false, cancellationToken))
-        .Select(invoice => (invoice.ExpirationTime, invoice.MonitoringExpiration))
-        .ToList();
+    /// <summary>Null for an invoice that BTCPay cannot read: one such row must not keep the listener from starting.</summary>
+    InvoiceEntity? TryRead(Data.InvoiceData row)
+    {
+        try
+        {
+            return invoices.ToEntity(row);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Zama: BTCPay Server cannot read invoice {Invoice}; its payments cannot be recorded", row.Id);
+            return null;
+        }
+    }
 
-    /// <summary>Matches new events to invoices and adds them to <paramref name="pending"/>; then decrypts and records what it can.</summary>
-    public async Task HandleAsync(IEnumerable<InvoicePaid> found, List<PendingPayment> pending, CancellationToken cancellationToken)
+    public async Task MatchAsync(InvoicePaid paid, List<PendingPayment> pending, CancellationToken cancellationToken)
     {
         var pmi = ZamaSettings.PaymentMethodId;
-        foreach (var paid in found)
+        var invoice = await invoices.GetInvoiceFromAddress(pmi, paid.InvoiceRef);
+        if (invoice is null)
         {
-            var invoice = await invoices.GetInvoiceFromAddress(pmi, paid.InvoiceRef);
-            if (invoice is null)
-            {
-                logger.LogDebug("Zama: payment {Tx} names reference {Ref}, which is no invoice of this server; ignored", paid.TransactionHash, paid.InvoiceRef);
-                continue;
-            }
-            var prompt = invoice.GetPaymentPrompt(pmi);
-            if (prompt?.Destination is null || !string.Equals(prompt.Destination, paid.Merchant, StringComparison.OrdinalIgnoreCase))
-            {
-                logger.LogWarning("Zama: payment {Tx} names invoice {Invoice} but went to {Merchant}, not to the store's address {Destination}; not counted",
-                    paid.TransactionHash, invoice.Id, paid.Merchant, prompt?.Destination);
-                continue;
-            }
-            if (!string.Equals(paid.Token, settings.Token, StringComparison.OrdinalIgnoreCase))
-            {
-                logger.LogWarning("Zama: payment {Tx} for invoice {Invoice} is in token {Token}, not in cUSDC {Expected}; not counted",
-                    paid.TransactionHash, invoice.Id, paid.Token, settings.Token);
-                continue;
-            }
-            var id = PaymentId(paid.TransactionHash, paid.LogIndex);
-            if (invoice.GetPayments(false).Any(p => p.Id == id) || pending.Any(p => PaymentId(p.TransactionHash, p.LogIndex) == id))
-                continue;
-            var blockTime = await rpc.BlockTimeAsync(paid.BlockNumber, cancellationToken);
-            if (blockTime > invoice.MonitoringExpiration)
-            {
-                // Not even decrypted: it cannot count, and waiting for its amount would keep the listener from resting.
-                logger.LogWarning("Zama: payment {Tx} for invoice {Invoice} came after the invoice stopped being watched ({Expiry:u}); not counted. " +
-                                  "The funds reached the store's address.", paid.TransactionHash, invoice.Id, invoice.MonitoringExpiration);
-                continue;
-            }
-            pending.Add(new PendingPayment
-            {
-                InvoiceId = invoice.Id,
-                InvoiceRef = paid.InvoiceRef,
-                Merchant = paid.Merchant,
-                Payer = paid.Payer,
-                AmountHandle = paid.AmountHandle,
-                TransactionHash = paid.TransactionHash,
-                LogIndex = paid.LogIndex,
-                BlockNumber = paid.BlockNumber,
-                BlockTime = blockTime,
-                FirstSeen = clock.GetUtcNow(),
-            });
-            logger.LogInformation("Zama: payment {Tx} in block {Block} for invoice {Invoice} found; decrypting its amount",
-                paid.TransactionHash, paid.BlockNumber, invoice.Id);
+            logger.LogDebug("Zama: payment {Tx} names reference {Ref}, which is no invoice of this server; ignored", paid.TransactionHash, paid.InvoiceRef);
+            return;
         }
-        await DecryptAndRecordAsync(pending, cancellationToken);
+        var prompt = invoice.GetPaymentPrompt(pmi);
+        if (prompt?.Destination is null || !string.Equals(prompt.Destination, paid.Merchant, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning("Zama: payment {Tx} names invoice {Invoice} but went to {Merchant}, not to the store's address {Destination}; not counted",
+                paid.TransactionHash, invoice.Id, paid.Merchant, prompt?.Destination);
+            return;
+        }
+        if (!string.Equals(paid.Token, settings.Token, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning("Zama: payment {Tx} for invoice {Invoice} is in token {Token}, not in cUSDC {Expected}; not counted",
+                paid.TransactionHash, invoice.Id, paid.Token, settings.Token);
+            return;
+        }
+        var id = PaymentId(paid.TransactionHash, paid.LogIndex);
+        if (HasPayment(invoice, id))
+        {
+            HaveLookedAt(invoice);
+            return;
+        }
+        if (pending.Any(p => PaymentId(p.TransactionHash, p.LogIndex) == id))
+            return;
+        var blockTime = paid.BlockTime ?? await rpc.BlockTimeAsync(paid.BlockNumber, cancellationToken);
+        if (blockTime > invoice.MonitoringExpiration)
+        {
+            // Not even decrypted: it cannot count, and waiting for its amount would keep the listener from resting.
+            logger.LogWarning("Zama: payment {Tx} for invoice {Invoice} came after the invoice stopped being watched ({Expiry:u}); not counted. " +
+                              "The funds reached the store's address.", paid.TransactionHash, invoice.Id, invoice.MonitoringExpiration);
+            return;
+        }
+        pending.Add(new PendingPayment
+        {
+            InvoiceId = invoice.Id,
+            InvoiceRef = paid.InvoiceRef,
+            Merchant = paid.Merchant,
+            Payer = paid.Payer,
+            AmountHandle = paid.AmountHandle,
+            TransactionHash = paid.TransactionHash,
+            LogIndex = paid.LogIndex,
+            BlockNumber = paid.BlockNumber,
+            BlockTime = blockTime,
+            FirstSeen = clock.GetUtcNow(),
+        });
+        logger.LogInformation("Zama: payment {Tx} in block {Block} for invoice {Invoice} found; decrypting its amount",
+            paid.TransactionHash, paid.BlockNumber, invoice.Id);
     }
 
-    /// <summary>Decrypts the waiting payments, merchant by merchant, records those it could, and removes them from <paramref name="pending"/>.</summary>
-    public async Task DecryptAndRecordAsync(List<PendingPayment> pending, CancellationToken cancellationToken)
-    {
-        foreach (var chunk in pending.GroupBy(p => p.Merchant, StringComparer.OrdinalIgnoreCase).SelectMany(g => g.Chunk(HelperClient.MaxHandles)).ToList())
-        {
-            IReadOnlyDictionary<string, BigInteger> values;
-            try
-            {
-                values = await helper.DecryptAsync(chunk[0].Merchant, settings.Token, chunk.Select(p => p.AmountHandle).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                    cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                foreach (var waiting in chunk)
-                    Wait(waiting, ex);
-                continue;
-            }
-            foreach (var waiting in chunk)
-            {
-                try
-                {
-                    await RecordAsync(waiting, values[waiting.AmountHandle]);
-                    pending.Remove(waiting);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    Wait(waiting, ex);
-                }
-            }
-        }
-        var now = clock.GetUtcNow();
-        foreach (var stale in pending.Where(p => now - p.FirstSeen > GiveUpAfter).ToList())
-        {
-            logger.LogError("Zama: payment {Tx} for invoice {Invoice} waited {Days} days for its decryption and is given up; last problem: {Problem}. " +
-                            "The funds reached the store's address; settle the invoice by hand.",
-                stale.TransactionHash, stale.InvoiceId, (int)GiveUpAfter.TotalDays, stale.LastProblem);
-            pending.Remove(stale);
-        }
-    }
+    public Task<IReadOnlyDictionary<string, BigInteger>> DecryptAsync(IReadOnlyList<PendingPayment> waiting, CancellationToken cancellationToken) =>
+        helper.DecryptAsync(waiting[0].Merchant, settings.Token,
+            waiting.Select(paid => paid.AmountHandle).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), cancellationToken);
 
-    /// <summary>Keeps a payment waiting, and logs why once for each new reason; whatever went wrong delays it and loses nothing.</summary>
-    void Wait(PendingPayment waiting, Exception problem)
-    {
-        if (waiting.LastProblem != problem.Message)
-            logger.LogWarning(problem is HelperException ? null : problem, "Zama: payment {Tx} for invoice {Invoice} cannot be recorded yet: {Problem}",
-                waiting.TransactionHash, waiting.InvoiceId, problem.Message);
-        waiting.LastProblem = problem.Message;
-    }
-
-    async Task RecordAsync(PendingPayment paid, BigInteger units)
+    public async Task RecordAsync(PendingPayment paid, BigInteger units)
     {
         var invoice = await invoices.GetInvoice(paid.InvoiceId);
         if (invoice is null)
             return;
         var id = PaymentId(paid.TransactionHash, paid.LogIndex);
-        if (invoice.GetPayments(false).Any(p => p.Id == id))
+        if (HasPayment(invoice, id))
+        {
+            HaveLookedAt(invoice);
             return;
+        }
         if (units.IsZero)
         {
             // ERC-7984 moves an encrypted zero when the payer's balance is short, instead of failing in public.
@@ -190,20 +178,29 @@ public sealed class ZamaPaymentRecorder(
             Created = paid.BlockTime,
             Status = PaymentStatus.Settled,
         }.Set(invoice, handler, details);
-        var payment = await payments.AddPayment(data, [paid.TransactionHash, paid.InvoiceRef]);
-        if (payment is null)
+        // BTCPay answers null both for a payment it already has and for a write that failed: only the first may leave the
+        // waiting list.
+        if (await payments.AddPayment(data, [paid.TransactionHash, paid.InvoiceRef]) is { } payment)
         {
-            // BTCPay answers null both for a payment it already has and for a write that failed: only the first may
-            // leave the waiting list.
-            if ((await invoices.GetInvoice(invoice.Id))?.GetPayments(false).Any(p => p.Id == id) is true)
-                return;
+            // The amount stays out of the log: logs are often shipped elsewhere, and the invoice already holds it.
+            logger.LogInformation("Zama: payment recorded for invoice {Invoice} in block {Block} ({Tx})", invoice.Id, paid.BlockNumber, paid.TransactionHash);
+            events.Publish(new InvoiceEvent(invoice, InvoiceEvent.ReceivedPayment) { Payment = payment });
+        }
+        else if (await invoices.GetInvoice(invoice.Id) is not { } stored || !HasPayment(stored, id))
+        {
             throw new InvalidOperationException("BTCPay Server did not store the payment; it is tried again.");
         }
-        // The amount stays out of the log: logs are often shipped elsewhere, and the invoice already holds it.
-        logger.LogInformation("Zama: payment recorded for invoice {Invoice} in block {Block} ({Tx})", invoice.Id, paid.BlockNumber, paid.TransactionHash);
-        events.Publish(new InvoiceEvent(invoice, InvoiceEvent.ReceivedPayment) { Payment = payment });
-        events.Publish(new InvoiceNeedUpdateEvent(invoice.Id));
+        HaveLookedAt(invoice);
     }
+
+    static bool HasPayment(InvoiceEntity invoice, string id) => invoice.GetPayments(false).Any(payment => payment.Id == id);
+
+    /// <summary>
+    /// Has BTCPay look at an invoice with a payment of ours, also at one stored before: a server that stops right after it
+    /// stored the payment has not looked. By itself BTCPay looks only after the invoice's expiry, and then takes a payment
+    /// made in time for a late one.
+    /// </summary>
+    void HaveLookedAt(InvoiceEntity invoice) => events.Publish(new InvoiceNeedUpdateEvent(invoice.Id));
 
     /// <summary>Unique per payment: the transaction, the log's index in its block, and the payment method.</summary>
     public static string PaymentId(string transactionHash, long logIndex) =>

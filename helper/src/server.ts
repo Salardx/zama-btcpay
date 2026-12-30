@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 
 import { getAddress, isAddress, type Address, type Hex } from 'viem';
 
+import type { HelperConfig } from './config.ts';
 import { DecryptFailure, type Decryptor, type FailureKind } from './decryptor.ts';
 import type { Route } from './route.ts';
 
@@ -11,9 +12,14 @@ export const MAX_HANDLES = 50;
 const MAX_BODY_BYTES = 64 * 1024;
 const HANDLE = /^0x[0-9a-fA-F]{64}$/;
 /** What the plugin asks the chain's node: reads, and only the ones it makes. */
-const CHAIN_READS = new Set(['eth_blockNumber', 'eth_call', 'eth_chainId', 'eth_getBlockByNumber', 'eth_getLogs']);
-
-const ENDPOINTS = new Set(['/v1/info', '/v1/decrypt', '/v1/rpc']);
+const CHAIN_READS = new Set([
+  'eth_blockNumber',
+  'eth_call',
+  'eth_chainId',
+  'eth_getBlockByNumber',
+  'eth_getBlockReceipts',
+  'eth_getLogs',
+]);
 
 const STATUS_BY_KIND: Readonly<Record<FailureKind, number>> = {
   not_delegated: 403,
@@ -44,9 +50,8 @@ class HttpError extends Error {
 export interface HelperServices {
   readonly decryptor: Decryptor;
   readonly route: Route;
-  /** The chain's node, for `/v1/rpc`. */
-  readonly nodeUrl: string;
-  readonly token: string;
+  /** The shared secret, and the nodes for `/v1/rpc` and `/v1/rpc/blocks`. */
+  readonly config: Pick<HelperConfig, 'token' | 'rpcUrl' | 'blocksUrl'>;
   readonly log: (line: string) => void;
 }
 
@@ -55,28 +60,38 @@ export interface HelperServices {
  * - `GET /health`: liveness, no secret needed;
  * - `GET /v1/info`: the address merchants delegate to, the chain, and the route with its state;
  * - `POST /v1/decrypt` with `{ delegator, contract, handles }`: the clear amounts, as decimal strings;
- * - `POST /v1/rpc` with a JSON-RPC read of the chain, while the route is Nym: the plugin's way into the mixnet.
+ * - `POST /v1/rpc` with a JSON-RPC read of the chain, while the route is Nym: the plugin's way into the mixnet;
+ * - `POST /v1/rpc/blocks` likewise, to a node that has the blocks whose logs the first one has dropped.
  *
  * Everything but `/health` needs `Authorization: Bearer <token>`. A caller that sends `Helper-Route: nym` is refused
  * unless that is the helper's route, so a helper set up otherwise cannot take its requests around the mixnet. The log
  * carries the method, path, status, duration, the number of handles and the name of a read: never an amount, a handle,
  * an address or the token.
  */
-export function createHelperServer({ decryptor, route: way, nodeUrl, token, log }: HelperServices): Server {
-  const expected = digest(token);
+export function createHelperServer(services: HelperServices): Server {
+  const { decryptor, route: way, config, log } = services;
+  const expected = digest(config.token);
+  const nodes = new Map([
+    ['/v1/rpc', config.rpcUrl],
+    ['/v1/rpc/blocks', config.blocksUrl],
+  ]);
 
-  async function route(req: IncomingMessage): Promise<Reply> {
+  /** `left` aborts when the caller has gone. */
+  async function route(req: IncomingMessage, left: AbortSignal): Promise<Reply> {
     const path = new URL(req.url ?? '/', 'http://helper').pathname;
     if (path === '/health') {
       if (req.method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Use GET.');
       return { status: 200, body: { ok: true } };
     }
-    if (!ENDPOINTS.has(path)) throw new HttpError(404, 'not_found', 'No such endpoint.');
+    const node = nodes.get(path);
+    if (path !== '/v1/info' && path !== '/v1/decrypt' && node === undefined) {
+      throw new HttpError(404, 'not_found', 'No such endpoint.');
+    }
     if (!authorized(req.headers.authorization, expected)) {
       throw new HttpError(401, 'unauthorized', 'Send the shared secret as a bearer token.');
     }
     const status = way.status();
-    const asked = path === '/v1/rpc' ? 'nym' : (req.headers['helper-route'] ?? status.name);
+    const asked = node === undefined ? (req.headers['helper-route'] ?? status.name) : 'nym';
     if (asked !== status.name) {
       throw new HttpError(
         409,
@@ -89,7 +104,7 @@ export function createHelperServer({ decryptor, route: way, nodeUrl, token, log 
       return { status: 200, body: { delegate: decryptor.delegate, chainId: decryptor.chainId, route: status } };
     }
     if (req.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Use POST.');
-    if (path === '/v1/rpc') return readChain(await readBody(req));
+    if (node !== undefined) return readChain(node, await readBody(req), left);
     const request = parseDecryptRequest(await readBody(req));
     const decrypted = await decryptor.decrypt(request);
     const values: Record<Hex, string> = {};
@@ -101,8 +116,8 @@ export function createHelperServer({ decryptor, route: way, nodeUrl, token, log 
     return { status: 200, body: { values }, note: `handles=${request.handles.length}` };
   }
 
-  /** Passes one read on to the chain's node, and its answer back as it came. */
-  async function readChain(text: string): Promise<Reply> {
+  /** Passes one read on to a node of the chain, while the caller waits for it, and its answer back as it came. */
+  async function readChain(node: string, text: string, signal: AbortSignal): Promise<Reply> {
     const { id = null, method, params } = parseObject(text);
     if (typeof method !== 'string' || !CHAIN_READS.has(method)) {
       throw new HttpError(403, 'not_a_read', `Only these pass: ${[...CHAIN_READS].join(', ')}.`);
@@ -111,7 +126,7 @@ export function createHelperServer({ decryptor, route: way, nodeUrl, token, log 
     // Made of what was checked, not `text` itself: a node might read that differently when it names a field twice.
     const body = JSON.stringify({ jsonrpc: '2.0', id, method, params });
     try {
-      const response = await way.fetch(nodeUrl, { method: 'POST', headers, body });
+      const response = await way.fetch(node, { method: 'POST', headers, body, signal });
       if (response.ok) return { status: 200, body: new Uint8Array(await response.arrayBuffer()), note: method };
       const message = `The chain's node answered with HTTP ${response.status}.`;
       return { status: 502, body: { error: 'upstream_failed', message }, note: method };
@@ -123,7 +138,11 @@ export function createHelperServer({ decryptor, route: way, nodeUrl, token, log 
 
   return createServer((req, res) => {
     const started = performance.now();
-    route(req)
+    const caller = new AbortController();
+    res.once('close', () => {
+      caller.abort();
+    });
+    route(req, caller.signal)
       .catch((error: unknown): Reply => {
         if (error instanceof HttpError) {
           return { status: error.status, body: { error: error.code, message: error.message } };

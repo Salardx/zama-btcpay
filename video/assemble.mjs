@@ -2,8 +2,9 @@
 // cut (page loads, set-up), plays the waits for the chain and Zama's services faster (MIN_SPEEDUP times at least, more
 // when the whole would run past MAX_SECONDS), and encodes an H.264 MP4 that X and YouTube take.
 //
-//   node assemble.mjs [folder]   default ./out: reads raw.webm and timeline.json; writes zama-btcpay-demo.mp4,
-//                                chapters.txt (for a YouTube description) and assembled.json
+//   node assemble.mjs [folder]   default ./out: reads raw.webm and timeline.json; writes zama-btcpay-<name>.mp4 (the
+//                                name is the story's, demo or nym), chapters.txt (for a YouTube description) and
+//                                assembled.json
 //   MAX_SECONDS                  default 178
 //   MIN_SPEEDUP                  default 4
 //
@@ -82,11 +83,12 @@ export function plan(timeline, duration, origin, { maxSeconds = 178, minSpeedup 
 
   // YouTube takes chapters from the description: the first at 0:00, each at least ten seconds long.
   const chapters = [];
+  const tooShort = [];
   for (const m of marks.filter((mark) => mark.kind === 'chapter')) {
     const t = chapters.length === 0 ? 0 : Math.round(outputTime(at(m.at)));
     const previous = chapters.at(-1);
-    if (previous !== undefined && t - previous.t < 10) continue;
-    chapters.push({ t, title: m.name });
+    if (previous !== undefined && t - previous.t < 10) tooShort.push(m.name);
+    else chapters.push({ t, title: m.name });
   }
 
   return {
@@ -98,6 +100,8 @@ export function plan(timeline, duration, origin, { maxSeconds = 178, minSpeedup 
     waits,
     cut: total(segments, 'cut'),
     chapters,
+    /** The chapters that the one before leaves no room for. */
+    tooShort,
   };
 }
 
@@ -152,7 +156,10 @@ if (import.meta.main) {
   });
   if (edit.overrun) console.warn(`The scenes alone run ${edit.scenes.toFixed(1)} s: the video is over the limit.`);
 
-  const output = join(folder, 'zama-btcpay-demo.mp4');
+  for (const title of edit.tooShort)
+    console.warn(`Not in the list of chapters: "${title}" starts less than ten seconds after the one before.`);
+
+  const output = join(folder, `zama-btcpay-${timeline.name}.mp4`);
   execFileSync(
     'ffmpeg',
     [

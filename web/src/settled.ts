@@ -95,10 +95,8 @@ export async function settled(
   /** The receipt of the payment that came out of the slot. */
   async function payment(): Promise<TransactionReceipt | undefined> {
     const head = await client.getBlockNumber({ cacheTime: 0 });
-    const events = await readRanges(
-      after + 1n,
-      head,
-      (fromBlock, toBlock) =>
+    const { found } = await readRanges(after + 1n, head, {
+      read: (fromBlock, toBlock) =>
         client.getContractEvents({
           address: checkout,
           abi: checkoutAbi,
@@ -108,9 +106,9 @@ export async function settled(
           toBlock,
           strict: true,
         }),
-      { width: logBlocks },
-    );
-    for (const { transactionHash } of events) {
+      width: logBlocks,
+    });
+    for (const { transactionHash } of found) {
       // The same customer may have paid another part of this invoice meanwhile, in another window. Nobody can tell the
       // two apart when no node knew the first one.
       if (known === undefined || isSame(known, await client.getTransaction({ hash: transactionHash }))) {

@@ -1,3 +1,4 @@
+using System.Numerics;
 using BTCPayServer.Abstractions.Contracts;
 using BTCPayServer.Plugins.Zama.Evm;
 using Microsoft.Extensions.Hosting;
@@ -10,7 +11,7 @@ public sealed class ZamaListenerState
 {
     public long ChainId { get; set; }
     public string Checkout { get; set; } = "";
-    /// <summary>The first block not read yet; 0 before the first read.</summary>
+    /// <summary>The first block not read yet; 0 until the first read.</summary>
     public long NextBlock { get; set; }
     /// <summary>
     /// Whether the listener rests: no invoice can be paid any more, and every block made before the last deadline is
@@ -18,31 +19,42 @@ public sealed class ZamaListenerState
     /// </summary>
     public bool Resting { get; set; }
     /// <summary>
-    /// When an invoice woke the listener, until it next reads the chain: a payment can come from then on, so the blocks
-    /// since then are read even if the node was out of reach at the wake.
+    /// When an invoice woke the listener, or when it started for the first time, until it next reads the chain: a payment
+    /// can come from then on, so the blocks since then are read even if the node was out of reach at that time.
     /// </summary>
     public DateTimeOffset? WokenAt { get; set; }
     /// <summary>The latest monitoring deadline of an invoice that offered cUSDC.</summary>
     public DateTimeOffset WatchUntil { get; set; }
-    /// <summary>When the listener last stood at the newest final block, every block before it read.</summary>
+    /// <summary>When the listener last stood at the newest final block, every block before it read or passed over.</summary>
     public DateTimeOffset CaughtUpAt { get; set; }
     public List<PendingPayment> Pending { get; set; } = [];
-    /// <summary>
-    /// Blocks that may hold a payment and whose receipts the node no longer has. The listener passes over them, so that
-    /// they hold up no other payment, and asks for them again now and then.
-    /// </summary>
-    public List<long> Dropped { get; set; } = [];
+    /// <summary>The blocks passed over that <see cref="MissedBlocks"/> has not read yet, in the chain's order.</summary>
+    public List<MissedSpan> Missed { get; set; } = [];
 }
+
+/// <summary>An invoice that offers cUSDC: when it was made, its expiry, and its monitoring deadline.</summary>
+public readonly record struct OfferedInvoice(DateTimeOffset Created, DateTimeOffset Expiration, DateTimeOffset MonitoringExpiration);
 
 /// <summary>What the listener does with the payments it finds; <see cref="ZamaPaymentRecorder"/> in BTCPay.</summary>
 public interface IZamaPayments
 {
-    /// <summary>The expiry and monitoring deadline of every open invoice that offers cUSDC.</summary>
-    Task<IReadOnlyList<(DateTimeOffset Expiration, DateTimeOffset MonitoringExpiration)>> OpenInvoicesAsync(CancellationToken cancellationToken);
+    /// <summary>
+    /// Every open invoice that offers cUSDC, and every one made since <paramref name="since"/>, open or not: when BTCPay
+    /// starts, it closes those that expired while it was off.
+    /// </summary>
+    Task<IReadOnlyList<OfferedInvoice>> InvoicesAsync(DateTimeOffset since, CancellationToken cancellationToken);
 
-    Task HandleAsync(IEnumerable<InvoicePaid> found, List<PendingPayment> pending, CancellationToken cancellationToken);
+    /// <summary>Adds a payment that counts for an invoice, and is new, to those that wait for their decryption.</summary>
+    Task MatchAsync(InvoicePaid paid, List<PendingPayment> pending, CancellationToken cancellationToken);
 
-    Task DecryptAndRecordAsync(List<PendingPayment> pending, CancellationToken cancellationToken);
+    /// <summary>The amounts of some payments to one merchant, in token units, by their handles.</summary>
+    Task<IReadOnlyDictionary<string, BigInteger>> DecryptAsync(IReadOnlyList<PendingPayment> waiting, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Has BTCPay store a payment of so many units, unless it did so before, and look at the invoice. Returns once nothing
+    /// is left to do for the payment.
+    /// </summary>
+    Task RecordAsync(PendingPayment paid, BigInteger units);
 }
 
 /// <summary>
@@ -52,6 +64,9 @@ public interface IZamaPayments
 /// its monitoring deadline and every block made before that deadline is read (by the chain's clock, so a node that
 /// lags cannot end the reading early), nothing on chain can count any more, and the listener rests without calling the
 /// node until an invoice offers cUSDC again; then it reads on from where it stopped, or from shortly before the wake.
+/// Nothing holds it up: when it is far behind, it reads the newest blocks and passes over the others, as it does those
+/// that the node does not give at once, or whose payment BTCPay cannot match to an invoice now. <see cref="MissedBlocks"/>
+/// reads them beside it, as <see cref="Decryptions"/> has the amounts decrypted.
 /// </summary>
 public sealed class ZamaListener(
     ZamaSettings settings,
@@ -64,18 +79,15 @@ public sealed class ZamaListener(
     ILogger<ZamaListener> logger) : IHostedService
 {
     internal const string StateKey = "Zama.Listener";
-    /// <summary>Blocks per eth_getLogs request at most: about 40 minutes of BNB Smart Chain. Public nodes refuse much wider spans.</summary>
-    internal const long MaxSpan = 5_000;
-    const long MinSpan = 200;
-    /// <summary>The most dropped blocks kept, the newest: far more than any node leaves behind in a store's days offline.</summary>
-    internal const int MaxDropped = 100;
-    /// <summary>How long a dropped block is asked for, in blocks: about thirty days of BNB Smart Chain.</summary>
-    internal const long KeepDropped = 5_760_000;
     /// <summary>
-    /// Where the listener starts the first time, with nothing saved: about seven minutes of blocks before the newest
-    /// final one. Also its first step back when it looks for where to read on after a wake.
+    /// Blocks per eth_getLogs request at most, and the most that a turn reads: about 40 minutes of BNB Smart Chain. Public
+    /// nodes refuse much wider spans.
     /// </summary>
+    internal const long MaxSpan = 5_000;
+    /// <summary>The first step back when the listener looks for where to read on after a wake: about seven minutes of blocks.</summary>
     internal const long ResumeBlocks = 1_000;
+    /// <summary>More blocks than are made in a second, where a node does not tell their time: BNB Smart Chain makes a little over two.</summary>
+    internal const long BlocksPerSecond = 5;
     /// <summary>
     /// How long past the last deadline, by the server's clock, before the listener checks whether it may rest; it rests
     /// once the chain's own clock is past the deadline too. Also the margin for the clocks after a wake.
@@ -84,23 +96,27 @@ public sealed class ZamaListener(
     internal static readonly TimeSpan Rest = TimeSpan.FromSeconds(10);
     /// <summary>Between reads while an invoice can be paid on time: a payment shows within seconds.</summary>
     internal static readonly TimeSpan Fast = TimeSpan.FromSeconds(4);
-    /// <summary>Between reads while only late payments can come, and between tries of a decryption.</summary>
+    /// <summary>Between reads while only late payments can come.</summary>
     internal static readonly TimeSpan Slow = TimeSpan.FromSeconds(30);
     static readonly TimeSpan HotMargin = TimeSpan.FromMinutes(5);
-    static readonly TimeSpan CheckChainEvery = TimeSpan.FromMinutes(10);
-    /// <summary>Between tries of the dropped blocks: a public node is a pool, and some of its nodes keep more than others.</summary>
-    internal static readonly TimeSpan AskAgainEvery = TimeSpan.FromHours(1);
+    internal static readonly TimeSpan CheckChainEvery = TimeSpan.FromMinutes(10);
+    /// <summary>How long it tries for blocks that no node gives, and for payments that cannot be recorded.</summary>
+    internal static readonly TimeSpan GiveUpAfter = TimeSpan.FromDays(30);
+    /// <summary>
+    /// How long it tries at least after the first failure since the server's start, even for what was found a month ago: the
+    /// server may have been off since, its helper may not be up yet, and a delegation that lapsed takes someone to renew it.
+    /// </summary>
+    internal static readonly TimeSpan TryAtLeast = TimeSpan.FromDays(1);
     static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(30);
     static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(1);
 
+    readonly MissedBlocks missed = new(settings, rpc, clock, logger);
+    readonly Decryptions decryptions = new(payments, clock, logger);
     CancellationTokenSource? cts;
     Task loop = Task.CompletedTask;
-    long span = MaxSpan;
-    /// <summary>The last block of the span that the node last refused for a dropped block in it; past it, spans are wide again.</summary>
-    long refusedTo = long.MaxValue;
+    /// <summary>Whether passed-over blocks were read since the last turn: the next one saves the state.</summary>
+    bool hasReadMissed;
     DateTimeOffset chainCheckedAt = DateTimeOffset.MinValue;
-    DateTimeOffset pendingTriedAt = DateTimeOffset.MinValue;
-    DateTimeOffset droppedTriedAt = DateTimeOffset.MinValue;
     DateTimeOffset savedAt = DateTimeOffset.MinValue;
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -133,64 +149,94 @@ public sealed class ZamaListener(
     async Task Loop(CancellationToken token)
     {
         ZamaListenerState? state = null;
+        var delay = TimeSpan.Zero;
         var failures = 0;
         while (!token.IsCancellationRequested)
         {
-            TimeSpan delay;
             try
             {
+                await PauseAsync(state, delay, failures > 0, token);
                 state ??= await LoadAsync(token);
                 delay = await TurnAsync(state, token);
                 failures = 0;
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
+            catch (Exception ex) when (!token.IsCancellationRequested)
             {
                 failures++;
-                delay = Backoff(failures);
+                delay = Backoff(failures, IsHot(clock.GetUtcNow()));
                 logger.LogWarning(ex, "Zama: the listener's turn failed; trying again in {Seconds} s", delay.TotalSeconds);
                 status.Set(new ZamaListenerStatus(clock.GetUtcNow(), false, null, state?.NextBlock > 0 ? state.NextBlock - 1 : null, state?.Pending.Count ?? 0,
-                    ex.Message));
+                    ex.Message, Missed: [.. state?.Missed ?? []]));
                 chainCheckedAt = DateTimeOffset.MinValue;
             }
-            try
-            {
-                await Task.Delay(delay, clock, token);
-            }
-            catch (OperationCanceledException)
+            catch (Exception)
             {
                 break;
             }
         }
+        await decryptions.EndAsync();
     }
 
-    /// <summary>5 s after a first failure, doubling up to a minute.</summary>
-    internal static TimeSpan Backoff(int failures) =>
-        failures >= 5 ? MaxBackoff : TimeSpan.FromSeconds(5 << (failures - 1));
+    /// <summary>
+    /// The time until the next turn, in which the passed-over blocks of <paramref name="state"/> are read, if there is one,
+    /// one question after another. A question that is not answered by then stays under way during the turn.
+    /// </summary>
+    internal async Task PauseAsync(ZamaListenerState? state, TimeSpan delay, bool hasFailed, CancellationToken cancellationToken)
+    {
+        var pause = Task.Delay(delay, clock, cancellationToken);
+        try
+        {
+            if (state is null)
+                return;
+            do
+                hasReadMissed |= await missed.StepAsync(state.Missed, state.NextBlock - MaxSpan, hasFailed, logs => HandleAsync(state, logs, cancellationToken), cancellationToken);
+            while (missed.Question is { } question && await Task.WhenAny(pause, question) == question);
+        }
+        finally
+        {
+            // Whatever goes wrong, the next turn comes no sooner.
+            await pause;
+        }
+    }
 
-    /// <summary>The saved state, and the watch it needs: its own deadline and those of BTCPay's open invoices.</summary>
+    /// <summary>5 s after a first failure, doubling up to a minute, or to 15 s while an invoice can be paid on time.</summary>
+    internal static TimeSpan Backoff(int failures, bool isHot) =>
+        TimeSpan.FromSeconds(Math.Min(5 << Math.Min(failures - 1, 4), isHot ? 15 : MaxBackoff.TotalSeconds));
+
+    bool IsHot(DateTimeOffset now) => now <= watch.Hot + HotMargin;
+
+    /// <summary>The saved state, and the watch it needs: its own deadline and those of BTCPay's invoices.</summary>
     internal async Task<ZamaListenerState> LoadAsync(CancellationToken cancellationToken)
     {
+        var now = clock.GetUtcNow();
         var state = await settingsRepository.GetSettingAsync<ZamaListenerState>(StateKey);
         if (state is null || state.ChainId != settings.ChainId || !string.Equals(state.Checkout, settings.Checkout, StringComparison.OrdinalIgnoreCase))
         {
             if (state is not null)
                 logger.LogWarning("Zama: the chain or the checkout contract changed; reading starts anew, and {Count} payment(s) waiting for decryption on the old one are dropped",
                     state.Pending.Count);
-            state = new ZamaListenerState { ChainId = settings.ChainId, Checkout = settings.Checkout };
+            state = new ZamaListenerState { ChainId = settings.ChainId, Checkout = settings.Checkout, CaughtUpAt = now };
         }
         watch.Extend(DateTimeOffset.UnixEpoch, state.WatchUntil);
-        foreach (var (expiration, monitoringExpiration) in await payments.OpenInvoicesAsync(cancellationToken))
-            watch.Extend(expiration, monitoringExpiration);
-        if (state.Resting && watch.Until > state.WatchUntil)
+        // An invoice made just before the server stopped may be unknown to the state. The day more is for one that offered
+        // cUSDC only when its customer chose it.
+        var since = state.CaughtUpAt == default ? now : state.CaughtUpAt - TimeSpan.FromDays(1);
+        var invoices = (await payments.InvoicesAsync(since, cancellationToken)).OrderBy(invoice => invoice.Created).ToList();
+        if (state.NextBlock <= 0 && state.WokenAt is null)
         {
-            // An invoice made just before the server stopped, which never woke the listener: it may have been paid
-            // while the server was down, so the listener reads on from where it rested.
-            state.Resting = false;
-            state.WokenAt = state.CaughtUpAt;
+            // Saved, for the node may stay out of reach longer than the server runs.
+            state.WokenAt = invoices.Select(invoice => invoice.Created).Append(now).Min();
+            await SaveAsync(state, now);
+        }
+        foreach (var invoice in invoices)
+        {
+            watch.Extend(invoice.Expiration, invoice.MonitoringExpiration);
+            if (state.Resting && watch.Until > state.WatchUntil)
+            {
+                // The first one that never woke the listener: it may have been paid while the server was down.
+                state.Resting = false;
+                state.WokenAt = invoice.Created;
+            }
         }
         return state;
     }
@@ -199,19 +245,21 @@ public sealed class ZamaListener(
     internal async Task<TimeSpan> TurnAsync(ZamaListenerState state, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        // Set when the turn changed something a restart must find: the turn's end saves the state then.
-        var mustSave = false;
+        // Set when something changed that a restart must find: the turn's end saves the state then.
+        var mustSave = hasReadMissed;
+        hasReadMissed = false;
+        mustSave |= decryptions.Step(state.Pending, cancellationToken);
+        mustSave |= missed.GiveUp(state.Missed);
         if (watch.Until > state.WatchUntil)
         {
             state.WatchUntil = watch.Until;
             mustSave = true;
         }
-        // Dropped blocks are asked for first: at a start, perhaps with a node that has them, and then once an hour.
-        var mustAskAgain = state.Dropped.Count > 0 && now - droppedTriedAt >= AskAgainEvery;
-        var mayRest = state.Pending.Count == 0 && !mustAskAgain && now > state.WatchUntil && state.CaughtUpAt - state.WatchUntil > RestAfter;
+        var mayRest = state.Pending.Count == 0 && now > state.WatchUntil && state.CaughtUpAt - state.WatchUntil > RestAfter;
         if (state.Resting && !mayRest)
         {
-            // An invoice woke it, or a dropped block: a payment can come from now on, whenever the node answers next.
+            // An invoice woke it: a payment can come from now on, whenever the node answers next. Or one found in blocks
+            // passed over waits for its decryption.
             state.Resting = false;
             state.WokenAt = now;
             mustSave = true;
@@ -232,7 +280,7 @@ public sealed class ZamaListener(
                 logger.LogInformation("Zama: no invoice offering cUSDC is open, and every block made before the last deadline is read; the listener rests");
                 await SaveAsync(state, now);
             }
-            status.Set(new ZamaListenerStatus(now, true, null, null, 0, null, Resting: true, Dropped: [.. state.Dropped]));
+            status.Set(new ZamaListenerStatus(now, true, null, null, 0, null, Resting: true, Missed: [.. state.Missed]));
             return Rest;
         }
 
@@ -242,160 +290,122 @@ public sealed class ZamaListener(
             if (chainId != settings.ChainId)
             {
                 var problem = $"The chain's node ({settings.NodeName}) is on chain {chainId}, not on {settings.NetworkName} ({settings.ChainId}); nothing is read from it.";
-                status.Set(new ZamaListenerStatus(now, false, null, null, state.Pending.Count, problem));
+                status.Set(new ZamaListenerStatus(now, false, null, null, state.Pending.Count, problem, Missed: [.. state.Missed]));
                 return MaxBackoff;
             }
             chainCheckedAt = now;
         }
         var newest = await rpc.BlockNumberAsync(cancellationToken);
         var safe = newest - settings.Confirmations;
-        var changed = false;
-        if (state.NextBlock <= 0)
-        {
-            state.NextBlock = Math.Max(1, safe + 1 - ResumeBlocks);
-            changed = true;
-        }
         if (state.WokenAt is { } wokenAt)
         {
-            state.NextBlock = await WakeStartAsync(state.NextBlock, safe, wokenAt - RestAfter, cancellationToken);
+            state.NextBlock = await WakeStartAsync(state, safe, now, wokenAt - RestAfter, cancellationToken);
             state.WokenAt = null;
             logger.LogInformation("Zama: the listener is awake and reads on from block {Block}", state.NextBlock);
             mustSave = true;
         }
 
-        if (state.Pending.Count > 0 && now - pendingTriedAt >= Slow)
+        if (safe - state.NextBlock >= MaxSpan)
         {
-            pendingTriedAt = now;
-            var waiting = state.Pending.Count;
+            PassOver(state, state.NextBlock, safe - MaxSpan, "the last look at the chain was long ago");
+            state.NextBlock = safe - MaxSpan + 1;
+        }
+        var hasRead = state.NextBlock <= safe;
+        if (hasRead)
+        {
             try
             {
-                await payments.DecryptAndRecordAsync(state.Pending, cancellationToken);
+                mustSave |= await ReadAsync(state, state.NextBlock, safe, cancellationToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (RpcException ex)
             {
-                // The payments wait on, saved; they must not stop the reading for every other invoice.
-                logger.LogWarning(ex, "Zama: the payments waiting for decryption could not be recorded now; they are tried again in {Seconds} s", Slow.TotalSeconds);
+                // The node has dropped some of these blocks, takes no span so wide, or failed just now. New payments do not
+                // wait for that, if it gives the newest block; or else it is in trouble, and the turn fails.
+                if (!ex.ReceiptsDropped)
+                    await rpc.GetLogsAsync(settings.Checkout, InvoicePaid.Topic, safe, safe, cancellationToken);
+                PassOver(state, state.NextBlock, safe, "the node does not give them at once", ex);
             }
-            mustSave |= state.Pending.Count != waiting;
+            state.NextBlock = safe + 1;
         }
+        state.CaughtUpAt = now;
 
-        if (mustAskAgain)
-        {
-            droppedTriedAt = now;
-            mustSave |= await AskAgainAsync(state, safe, cancellationToken);
-        }
-
-        var delay = now <= watch.Hot + HotMargin ? Fast : Slow;
-        if (state.NextBlock <= safe)
-        {
-            var to = Math.Min(safe, state.NextBlock + span - 1);
-            try
-            {
-                mustSave |= await ReadAsync(state, state.NextBlock, to, cancellationToken);
-            }
-            catch (RpcException ex) when (ex.ReceiptsDropped && to == state.NextBlock)
-            {
-                state.Dropped.Add(to);
-                if (state.Dropped.Count > MaxDropped)
-                    state.Dropped.RemoveAt(0);
-                refusedTo = to;
-                mustSave = true;
-                logger.LogWarning("Zama: the node no longer has the receipts of block {Block}, which may hold a payment; the listener reads on, and asks for it again every hour and after a restart",
-                    to);
-            }
-            catch (RpcException ex) when (ex.ReceiptsDropped)
-            {
-                // Ask for less, at once, until only the block that is missing is left out.
-                refusedTo = to;
-                span = (to - state.NextBlock + 1) / 2;
-                return TimeSpan.Zero;
-            }
-            catch (RpcException) when (span > MinSpan)
-            {
-                // Some nodes refuse wide spans or many results: ask for less, at once, until caught up.
-                span = Math.Max(MinSpan, span / 2);
-                return TimeSpan.Zero;
-            }
-            state.NextBlock = to + 1;
-            if (state.NextBlock > refusedTo)
-            {
-                // Past the block that was missing, whether it was left out or another node of a public pool had it.
-                span = MaxSpan;
-                refusedTo = long.MaxValue;
-            }
-            changed = true;
-            if (state.NextBlock <= safe)
-                delay = TimeSpan.Zero;
-        }
-        if (state.NextBlock > safe)
-        {
-            state.CaughtUpAt = now;
-            span = MaxSpan;
-        }
-
-        if (mustSave || (changed && now - savedAt >= SaveEvery))
+        if (mustSave || (hasRead && now - savedAt >= SaveEvery))
             await SaveAsync(state, now);
         status.Set(new ZamaListenerStatus(now, true, newest, state.NextBlock - 1, state.Pending.Count,
-            state.Pending.Select(p => p.LastProblem).FirstOrDefault(p => p is not null), Dropped: [.. state.Dropped]));
-        return delay;
+            state.Pending.Select(p => p.LastProblem).FirstOrDefault(p => p is not null), Missed: [.. state.Missed]));
+        return IsHot(now) ? Fast : Slow;
+    }
+
+    /// <summary>Leaves blocks to <see cref="MissedBlocks"/>, if there are any from the one to the other.</summary>
+    void PassOver(ZamaListenerState state, long from, long to, string why, Exception? problem = null)
+    {
+        if (from > to)
+            return;
+        logger.LogInformation(problem, "Zama: blocks {From} to {To} are read beside the new ones: {Why}", from, to, why);
+        MissedBlocks.Add(state.Missed, from, to, clock.GetUtcNow());
     }
 
     /// <summary>Hands the payments in a span of blocks to BTCPay; whether there were any.</summary>
     async Task<bool> ReadAsync(ZamaListenerState state, long from, long to, CancellationToken cancellationToken)
     {
         var logs = await rpc.GetLogsAsync(settings.Checkout, InvoicePaid.Topic, from, to, cancellationToken);
-        var found = logs.Select(log => InvoicePaid.TryDecode(log, settings.Checkout)).OfType<InvoicePaid>().ToList();
-        if (found.Count > 0)
-            await payments.HandleAsync(found, state.Pending, cancellationToken);
-        return found.Count > 0;
+        foreach (var (block, problem) in await HandleAsync(state, logs, cancellationToken))
+            PassOver(state, block, block, "a payment there cannot be matched to its invoice now", problem);
+        return logs.Count > 0;
     }
 
-    /// <summary>Asks again for the blocks whose receipts the node had dropped; whether fewer are missing now.</summary>
-    async Task<bool> AskAgainAsync(ZamaListenerState state, long safe, CancellationToken cancellationToken)
+    /// <summary>
+    /// Has the payments among these logs matched to their invoices, and decrypted. One that cannot be matched now holds up no
+    /// other: returned are the blocks of such payments, which must be read again, each with the problem.
+    /// </summary>
+    async Task<IReadOnlyDictionary<long, Exception>> HandleAsync(ZamaListenerState state, IReadOnlyList<RpcLog> logs, CancellationToken cancellationToken)
     {
-        var before = state.Dropped.Count;
-        state.Dropped.RemoveAll(block => block <= safe - KeepDropped);
-        foreach (var block in state.Dropped.ToArray())
+        var unmatched = new SortedDictionary<long, Exception>();
+        var found = logs.Select(log => InvoicePaid.TryDecode(log, settings.Checkout)).OfType<InvoicePaid>().ToList();
+        foreach (var paid in found)
         {
             try
             {
-                await ReadAsync(state, block, block, cancellationToken);
-                state.Dropped.Remove(block);
+                await payments.MatchAsync(paid, state.Pending, cancellationToken);
             }
-            catch (RpcException ex) when (ex.ReceiptsDropped)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                // Still not there.
+                unmatched[paid.BlockNumber] = ex;
             }
         }
-        return state.Dropped.Count < before;
+        if (found.Count > 0)
+            decryptions.Step(state.Pending, cancellationToken);
+        return unmatched;
     }
 
     /// <summary>
     /// Whether the last block read was made after the last deadline, by the chain's clock: then every block in which a
-    /// payment could still count is read, even if the node lagged behind the server's clock.
+    /// payment could still count is read, even if the node lagged behind the server's clock. Not if the node no longer has
+    /// that block: then the reading goes on.
     /// </summary>
     async Task<bool> ReadPastDeadlineAsync(ZamaListenerState state, CancellationToken cancellationToken) =>
-        state.NextBlock > 0 && await rpc.BlockTimeAsync(state.NextBlock - 1, cancellationToken) > state.WatchUntil;
+        state.NextBlock > 0 && await rpc.TryBlockTimeAsync(state.NextBlock - 1, cancellationToken) > state.WatchUntil;
 
     /// <summary>
-    /// Where to read on after a rest: a block made before <paramref name="before"/>, found by stepping back from the
-    /// newest final block in doubling steps, and never before where the listener rested. Only a few headers are read
-    /// when the wake is recent. A node that no longer has a block (one that prunes its oldest) has nothing to read there
-    /// either: the reading then starts at the oldest block it still has, as far as the steps found.
+    /// Where to read on after a rest, or at the first start: a block made before <paramref name="before"/>, found by stepping
+    /// back from the newest final block in doubling steps, and never before where the listener rested. Only a few headers are
+    /// read when the wake is recent. If the node does not give one of them (it may drop its oldest blocks, or fail just then),
+    /// the reading starts at the step before, and the blocks that may have been made since <paramref name="before"/> until
+    /// there are passed over.
     /// </summary>
-    async Task<long> WakeStartAsync(long rested, long safe, DateTimeOffset before, CancellationToken cancellationToken)
+    async Task<long> WakeStartAsync(ZamaListenerState state, long safe, DateTimeOffset now, DateTimeOffset before, CancellationToken cancellationToken)
     {
         var start = safe + 1;
         for (var back = ResumeBlocks; ; back *= 2)
         {
             var block = safe + 1 - back;
-            if (block <= rested)
-                return rested;
+            if (block <= state.NextBlock)
+                return state.NextBlock;
             var time = await rpc.TryBlockTimeAsync(block, cancellationToken);
             if (time is null)
             {
-                logger.LogWarning("Zama: the node no longer has block {Block}; the listener reads on from block {Start} and cannot see a payment made before it",
-                    block, start);
+                PassOver(state, Math.Max(state.NextBlock, start - BlocksPerSecond * (long)(now - before).TotalSeconds), start - 1,
+                    $"the node does not give block {block}");
                 return start;
             }
             if (time < before)

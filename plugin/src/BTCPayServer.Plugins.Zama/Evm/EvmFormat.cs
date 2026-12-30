@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -76,6 +77,26 @@ public static class EvmFormat
     /// <summary>The Keccak-256 of an event's signature: its logs' first topic.</summary>
     public static string EventTopic(string signature) =>
         "0x" + Convert.ToHexStringLower(Keccak.Hash256(Encoding.ASCII.GetBytes(signature)));
+
+    /// <summary>
+    /// Whether a block may hold a log with this item, a contract's address or a topic, by the filter in the block's header:
+    /// 2,048 bits, of which each item sets three. It may say yes by chance, but never no by mistake; without a filter it
+    /// says yes.
+    /// </summary>
+    public static bool MayLog(string? logsBloom, string item)
+    {
+        Span<byte> filter = stackalloc byte[256];
+        if (logsBloom?.Length != 2 + 2 * filter.Length || Convert.FromHexString(logsBloom.AsSpan(2), filter, out _, out _) != OperationStatus.Done)
+            return true;
+        var hash = Keccak.Hash256(Convert.FromHexString(item.AsSpan(2)));
+        for (var i = 0; i < 6; i += 2)
+        {
+            var bit = ((hash[i] << 8) | hash[i + 1]) & 2047;
+            if ((filter[^(bit / 8 + 1)] & (1 << (bit % 8))) == 0)
+                return false;
+        }
+        return true;
+    }
 
     /// <summary>A token amount in its smallest units as a decimal number of tokens.</summary>
     public static decimal ToTokens(BigInteger units, int decimals) =>

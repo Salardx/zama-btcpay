@@ -8,7 +8,7 @@ type ZamaKey = NonNullable<WebRelayerOptions['fheEncryptionKey']>;
 
 /**
  * Zama's public key and proof parameters from this page's own server, in place of the SDK's download: the parameters
- * (4.4 MB) take many minutes through the mixnet. Everyone gets the same two files, so asking for them tells nothing, and
+ * (4.6 MB) take many minutes through the mixnet. Everyone gets the same two files, so asking for them tells nothing, and
  * the SDK compares them with Zama's contract before it uses them.
  */
 export async function shippedZamaKey(relayerUrl: string, chainId: number): Promise<ZamaKey> {

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using BTCPayServer.Abstractions.Contracts;
@@ -47,8 +48,7 @@ public sealed class ZamaPlugin : BaseBTCPayServerPlugin
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<ZamaWatch>();
         services.AddSingleton<ZamaStatus>();
-        // Through Nym a request may have to wait for a tunnel first: the helper gives each two minutes.
-        services.AddSingleton(new EvmRpcClient(NewHttpClient(TimeSpan.FromSeconds(settings.ThroughNym ? 130 : 20), settings), settings.RpcUri, viaHelper: settings.ThroughNym));
+        services.AddSingleton(NewRpcClient(settings));
         // A decryption waits for Zama's relayer, and a fresh delegation for the gateway: up to about a minute.
         services.AddSingleton(new HelperClient(NewHttpClient(TimeSpan.FromSeconds(settings.ThroughNym ? 180 : 90), settings), settings));
         services.AddSingleton<DelegationChecker>();
@@ -79,6 +79,13 @@ public sealed class ZamaPlugin : BaseBTCPayServerPlugin
     }
 
     /// <summary>
+    /// The client of the chain's nodes. Through Nym a request may have to wait for a tunnel first: the helper gives each
+    /// two minutes.
+    /// </summary>
+    internal static EvmRpcClient NewRpcClient(ZamaSettings settings) =>
+        new(NewHttpClient(TimeSpan.FromSeconds(settings.ThroughNym ? 130 : 20), settings), settings.RpcUri, settings.BlocksRpcUri, settings.ThroughNym);
+
+    /// <summary>
     /// A client for a long-lived service: its connections are renewed every few minutes, so DNS changes reach it. With the
     /// route through Nym it connects to the helper and to nothing else: a node's address that slipped in, a redirect or a
     /// proxy ends in an error, not in a request around the mixnet. It also asks the helper to refuse unless its own route
@@ -86,7 +93,8 @@ public sealed class ZamaPlugin : BaseBTCPayServerPlugin
     /// </summary>
     internal static HttpClient NewHttpClient(TimeSpan timeout, ZamaSettings settings)
     {
-        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
+        // Compressed, for the headers of a hundred blocks take a quarter of a megabyte, most of it zeros.
+        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5), AutomaticDecompression = DecompressionMethods.All };
         var client = new HttpClient(handler) { Timeout = timeout };
         if (!settings.ThroughNym)
             return client;

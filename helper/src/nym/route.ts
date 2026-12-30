@@ -11,7 +11,7 @@ export interface NymStatus {
   readonly tunnels: number;
   readonly answered: number;
   readonly unanswered: number;
-  /** What the tunnel's process connected to by itself: Nym's directory and gateway. */
+  /** What the tunnels' processes connected to by themselves, also those that are gone: Nym's directory and gateways. */
   readonly connections: readonly string[];
   /** Direct connections that something tried and that were refused. Anything here is a bug worth a report. */
   readonly refused: readonly string[];
@@ -45,11 +45,13 @@ export interface RouteLimits {
   readonly patienceMs: number;
   /** For an answer from the tunnel's place, which has a shorter limit of its own. */
   readonly answerMs: number;
+  /** How long a call has its host to itself; after that the next one goes there as well. */
+  readonly aloneMs: number;
   /** A tunnel is replaced at this age: Nym's Node client stops after about nine hours (nymtech/nym#7557). */
   readonly maxAgeMs: number;
   /** The pause before the next try, after one, two… tunnels in a row that did not come to stand. */
   readonly pausesMs: readonly number[];
-  /** The pauses before the chain's node is asked again when it says that it is busy. */
+  /** The pauses before a node, of the chain or another, is asked again when it says that it is busy. */
   readonly busyPausesMs: readonly number[];
 }
 
@@ -57,6 +59,7 @@ const LIMITS: RouteLimits = {
   standMs: 150_000,
   patienceMs: 120_000,
   answerMs: 60_000,
+  aloneMs: 2_500,
   maxAgeMs: 6 * 3_600_000,
   pausesMs: [0, 0, 5_000, 15_000, 60_000],
   busyPausesMs: [500, 1_000, 2_000, 4_000],
@@ -85,6 +88,7 @@ export interface NymRouteOptions {
 export function createNymRoute(options: NymRouteOptions): NymRoute {
   const { open, relayerUrl, tcpBufferSize, ownOrigin, log } = options;
   const nodeUrl = new URL(options.nodeUrl).href;
+  const relayer = relayerUrl === undefined ? undefined : new URL(relayerUrl).origin;
   const limits = { ...LIMITS, ...options.limits };
   const directFetch = globalThis.fetch.bind(globalThis);
 
@@ -100,6 +104,7 @@ export function createNymRoute(options: NymRouteOptions): NymRoute {
   let tunnels = 0;
   let answered = 0;
   let unanswered = 0;
+  const connections = new Set<string>();
   const refused = new Set<string>();
 
   const status = (): NymStatus => ({
@@ -110,7 +115,7 @@ export function createNymRoute(options: NymRouteOptions): NymRoute {
     tunnels,
     answered,
     unanswered,
-    connections: [...((current ?? coming)?.connections ?? [])],
+    connections: [...connections],
     refused: [...refused],
     lastProblem,
   });
@@ -146,6 +151,9 @@ export function createNymRoute(options: NymRouteOptions): NymRoute {
       exit() {
         if (tunnel === current) changed();
       },
+      connected(to) {
+        connections.add(to);
+      },
       refused: noteRefused,
       ended(reason) {
         if (tunnel === current) {
@@ -175,21 +183,22 @@ export function createNymRoute(options: NymRouteOptions): NymRoute {
     if (protocol === 'data:' || protocol === 'blob:' || origin === ownOrigin) return directFetch(request);
     // The exit reads whatever is not encrypted to the other side.
     if (protocol !== 'https:') throw new TypeError(`Only https goes through Nym, not ${protocol}`);
-    const { url, method, headers, signal } = request;
+    const { url, method, headers } = request;
     const body = method === 'GET' || method === 'HEAD' ? undefined : new Uint8Array(await request.arrayBuffer());
     const call: Call = { url, method, headers: Object.fromEntries(headers), body };
 
-    const patience = AbortSignal.any([signal, AbortSignal.timeout(limits.patienceMs)]);
-    let response = await ask(call, patience, signal);
+    // By way of `request` to the last line: in Node its signal hears of the caller's abort only as long as it exists.
+    const patience = AbortSignal.any([request.signal, AbortSignal.timeout(limits.patienceMs)]);
+    let response = await ask(call, patience, request.signal);
     // A public node counts the calls of an address, and others use Nym's exit as well. The relayer's refusals are for
     // Zama's SDK to judge.
-    for (const pause of url === nodeUrl ? limits.busyPausesMs : []) {
+    for (const pause of origin === relayer ? [] : limits.busyPausesMs) {
       if (response.status !== 429 && response.status < 500) break;
       await orAborted(new Promise((resolve) => setTimeout(resolve, pause)), patience).catch(() => undefined);
       if (patience.aborted) break;
-      response = await ask(call, patience, signal);
+      response = await ask(call, patience, request.signal);
     }
-    signal.throwIfAborted();
+    request.signal.throwIfAborted();
     return response;
   };
 
@@ -204,7 +213,7 @@ export function createNymRoute(options: NymRouteOptions): NymRoute {
       try {
         const tunnel = current ?? (await orAborted(standing.promise, patience));
         problem = new Error('it took too long');
-        const response = await orAborted(tunnel.call(call), patience);
+        const response = await orAborted(tunnel.call(call, patience), patience);
         answered += 1;
         return response;
       } catch (error) {
@@ -237,6 +246,7 @@ export function createNymRoute(options: NymRouteOptions): NymRoute {
 interface TunnelEvents {
   ready(): void;
   exit(): void;
+  connected(to: string): void;
   refused(to: string): void;
   ended(reason: string): void;
 }
@@ -247,10 +257,11 @@ class TunnelEnded extends Error {}
 class Tunnel {
   /** The exit's address, once the echo service has told it. */
   exit: string | undefined;
-  readonly connections = new Set<string>();
   readonly #place: TunnelPlace;
   readonly #limits: RouteLimits;
   readonly #waiting = new Map<number, PromiseWithResolvers<Response>>();
+  /** By host: when the next call may go there. */
+  readonly #turns = new Map<string, Promise<void>>();
   #nextId = 1;
   #retired = false;
   #reason: string | undefined;
@@ -272,7 +283,7 @@ class Tunnel {
           on.exit();
           break;
         case 'connection':
-          this.connections.add(message.to);
+          on.connected(message.to);
           break;
         case 'refused':
           on.refused(message.to);
@@ -311,16 +322,45 @@ class Tunnel {
     this.#place.send(start);
   }
 
-  call(call: Call): Promise<Response> {
+  /**
+   * Sends `call` once the one before it to the same host is answered, or late. Nym's module keeps one idle connection for
+   * each host. For whoever finds it in use it opens another, one at a time and in some 2.5 s; most answers come sooner.
+   */
+  call(call: Call, patience: AbortSignal): Promise<Response> {
     const id = this.#nextId++;
     const answer = Promise.withResolvers<Response>();
     this.#waiting.set(id, answer);
-    const hung = setTimeout(() => {
-      this.end('it no longer reacts');
-    }, this.#limits.answerMs);
-    this.#place.send({ kind: 'call', id, call });
-    return answer.promise.finally(() => {
-      clearTimeout(hung);
+    const { host } = new URL(call.url);
+    const turn = this.#turns.get(host) ?? Promise.resolve();
+    this.#turns.set(
+      host,
+      turn.then(() => this.#send(id, call, patience)),
+    );
+    return answer.promise;
+  }
+
+  /** Sends a call whose turn has come, if it is still wanted. Resolves when the next one to its host may go. */
+  #send(id: number, call: Call, patience: AbortSignal): Promise<void> {
+    const answer = this.#waiting.get(id);
+    if (answer === undefined) return Promise.resolve(); // The tunnel has ended.
+    if (patience.aborted) {
+      this.#settle(id, ({ reject }) => {
+        reject(new Error('nobody waits for it any more'));
+      });
+      return Promise.resolve();
+    }
+    return new Promise((next) => {
+      const late = setTimeout(next, this.#limits.aloneMs);
+      const hung = setTimeout(() => {
+        this.end('it no longer reacts');
+      }, this.#limits.answerMs);
+      const done = () => {
+        clearTimeout(late);
+        clearTimeout(hung);
+        next();
+      };
+      answer.promise.then(done, done);
+      this.#place.send({ kind: 'call', id, call });
     });
   }
 

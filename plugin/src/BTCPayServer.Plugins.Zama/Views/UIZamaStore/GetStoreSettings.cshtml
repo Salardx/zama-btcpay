@@ -103,7 +103,7 @@
             else if (tunnel is not null)
             {
                 <div class="alert alert-secondary" role="alert" id="RouteStatus">
-                    The helper is setting up a tunnel, which takes about half a minute. Requests wait for it.
+                    The helper is setting up a tunnel, which takes some fifteen seconds, or up to a minute when an exit gives no answer. Requests wait for it.
                     @(tunnel.LastProblem is null ? "" : $"The last one ended: {tunnel.LastProblem}.")
                 </div>
             }
@@ -138,12 +138,13 @@
                 <div class="mt-2">@listener.WaitingForDecryption payment(s) found on chain wait for their amount to be decrypted@(listener.Problem is null ? "." : $": {listener.Problem}")</div>
             }
         </div>
-        @if (listener is { Dropped.Count: > 0 })
+        @if (listener is { Missed.Count: > 0 })
         {
-            <div class="alert alert-warning" role="alert" id="DroppedBlocks">
-                This server was out of touch with the chain for a while, and the node no longer has the receipts of
-                @listener.Dropped.Count block(s) of that time which may hold a payment: @string.Join(", ", listener.Dropped.TakeLast(5))@(listener.Dropped.Count > 5 ? " and older" : "").
-                It is asked for them again every hour. A node that keeps its full history, set as @(settings.ThroughNym ? "the helper's HELPER_RPC_URL" : "BTCPAY_ZAMA_JSONRPC_URI"), settles it after a restart.
+            <div class="alert alert-warning" role="alert" id="MissedBlocks">
+                Some blocks are not read yet, because this server was off, the node did not give them, or a payment there could not be matched to its invoice:
+                @string.Join(", ", listener.Missed.TakeLast(5))@(listener.Missed.Count > 5 ? " and older ones" : "").
+                They may hold a payment, so it keeps asking for them, at last about every hour. If the node does not give them,
+                set one that keeps its full history as @(settings.ThroughNym ? "the helper's HELPER_RPC_URL" : "BTCPAY_ZAMA_JSONRPC_URI"), and restart.
             </div>
         }
         <ul class="list-unstyled small text-muted">

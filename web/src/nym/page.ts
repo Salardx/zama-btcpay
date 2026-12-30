@@ -44,8 +44,9 @@ export function goThroughNym(page: RoutedPage): void {
   let key: ReturnType<typeof shippedZamaKey> | undefined;
   takeRoute({
     name: 'nym',
-    // The route waits for a tunnel, and asks again by itself.
-    patience: { timeout: 330_000, retryCount: 0 },
+    // The route waits for a tunnel, and asks again by itself. It has one connection to the node, on which an answer takes
+    // most of a second, however many calls it is for.
+    transport: { timeout: 330_000, retryCount: 0, batch: { batchSize: 50 } },
     async encryption() {
       key ??= shippedZamaKey(relayerUrl, id);
       return {

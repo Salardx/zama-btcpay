@@ -17,10 +17,9 @@ try {
 const log = (line: string) => {
   console.log(line);
 };
-const { rpcUrl, token } = config;
-const route = config.route === 'nym' ? nymRoute(rpcUrl, bscTestnet.relayerUrl, log) : directRoute();
+const route = config.route === 'nym' ? nymRoute(config.rpcUrl, bscTestnet.relayerUrl, log) : directRoute();
 const decryptor = createZamaDecryptor(config, route);
-const server = createHelperServer({ decryptor, route, nodeUrl: rpcUrl, token, log });
+const server = createHelperServer({ decryptor, route, config, log });
 
 server.listen(config.port, config.host, () => {
   log(`Listening on ${config.host}:${config.port}.`);

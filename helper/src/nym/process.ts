@@ -44,17 +44,15 @@ export function serveTunnelProcess(nym: MixnetClient, limits?: TunnelLimits): vo
     process.send?.(message);
   };
   const receive = serveTunnel(nym, tell, limits);
+  const routed = new Set<string>();
+  guardConnections((host, port) => {
+    const refused = routed.has(host);
+    tell({ kind: refused ? 'refused' : 'connection', to: port === undefined ? host : `${host}:${port}` });
+    return !refused;
+  });
   process.on('message', (message: ToTunnel) => {
-    if (message.kind === 'start') {
-      const routed = new Set(
-        [message.nodeUrl, message.relayerUrl, ECHO].flatMap((url) => (url === undefined ? [] : new URL(url).hostname)),
-      );
-      guardConnections((host, port) => {
-        const refused = routed.has(host);
-        tell({ kind: refused ? 'refused' : 'connection', to: port === undefined ? host : `${host}:${port}` });
-        return !refused;
-      });
-    }
+    const urls = message.kind === 'start' ? [message.nodeUrl, message.relayerUrl, ECHO] : [message.call.url];
+    for (const url of urls) if (url !== undefined) routed.add(new URL(url).hostname);
     receive(message);
   });
   // The helper is gone, and with it everyone this tunnel is for.

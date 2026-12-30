@@ -10,7 +10,7 @@ import {
 } from 'viem';
 import { bscTestnet } from 'viem/chains';
 
-import { CHAIN_ID, EXPLORER, OLD_LOGS_RPC_URL, RPC_URL } from './config.ts';
+import { BLOCKS_RPC_URL, CHAIN_ID, EXPLORER, RPC_URL } from './config.ts';
 import { pageRoute } from './route.ts';
 
 declare global {
@@ -32,12 +32,18 @@ export interface Wallet {
   readonly walletClient: WalletClient;
 }
 
+const { transport } = pageRoute();
 /** Reads and logs go through a public node, not the wallet. */
-export const publicClient = createPublicClient({ chain: bscTestnet, transport: http(RPC_URL, pageRoute().patience) });
-/** For the logs that the first node has dropped. Whoever asks decides how often. */
-export const oldLogsClient = createPublicClient({
+export const publicClient = createPublicClient({ chain: bscTestnet, transport: http(RPC_URL, transport) });
+/** The same node, for many calls: it counts them, and whoever asks decides when to ask again. */
+export const logsClient = createPublicClient({
   chain: bscTestnet,
-  transport: http(OLD_LOGS_RPC_URL, { ...pageRoute().patience, retryCount: 0 }),
+  transport: http(RPC_URL, { ...transport, retryCount: 0 }),
+});
+/** Likewise, for the blocks whose receipts that node has dropped. They are large, so fewer of them share a request. */
+export const blocksClient = createPublicClient({
+  chain: bscTestnet,
+  transport: http(BLOCKS_RPC_URL, { ...transport, retryCount: 0, batch: transport.batch && { batchSize: 10 } }),
 });
 
 interface AnnounceDetail {

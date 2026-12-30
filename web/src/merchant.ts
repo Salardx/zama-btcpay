@@ -1,14 +1,12 @@
 import './style.css';
 
 import type { ZamaSDK } from '@zama-fhe/sdk';
-import { BaseError, getAddress, isAddress, type Address, type Hex, type PublicClient } from 'viem';
+import { getAddress, isAddress, type Address } from 'viem';
 
-import { checkoutAbi } from './abi.ts';
-import { BLOCKS_PER_DAY, CHECKOUT, CHECKOUT_BLOCK, LOG_CHUNK, OLD_LOG_CHUNK, TOKEN } from './config.ts';
+import { BLOCKS_PER_DAY, CHECKOUT, CHECKOUT_BLOCK, LOG_CHUNK, TOKEN } from './config.ts';
 import { clearValue } from './decrypted.ts';
 import { formatAmount } from './invoice.ts';
-import { fromTwoNodes, readRanges } from './ranges.ts';
-import { patiently } from './retry.ts';
+import { readPayments, type Payment } from './payments.ts';
 import { showDirectRoute } from './route-card.ts';
 import { pageRoute } from './route.ts';
 import { createSdk } from './sdk.ts';
@@ -24,7 +22,7 @@ import {
   show,
   txLink,
 } from './ui.ts';
-import { oldLogsClient, publicClient, type Wallet } from './wallet.ts';
+import { blocksClient, logsClient, publicClient, type Wallet } from './wallet.ts';
 
 /** Zama's ACL on BSC testnet: who may decrypt what, including delegations. */
 const ACL: Address = '0x9Adac873Ae2f737AF011f0778305Cff0B220ac36';
@@ -41,17 +39,6 @@ const aclAbi = [
     outputs: [{ name: '', type: 'uint64' }],
   },
 ] as const;
-
-interface Payment {
-  readonly block: bigint;
-  readonly tx: Hex;
-  readonly ref: Hex;
-  readonly payer: Address;
-  readonly token: Address;
-  readonly amount: Hex;
-  /** The amount in token units, once decrypted. */
-  clear?: bigint;
-}
 
 /** The merchant whose payments are listed. */
 let merchant: Address | undefined;
@@ -84,7 +71,7 @@ byIdAs('lookup', HTMLFormElement).addEventListener('submit', (event) => {
   void runStep(listButton, 'Reading the chain…', 'list-status', async () => {
     if (CHECKOUT === undefined) throw new Error('The checkout contract is not deployed on this network yet.');
     merchant = typedMerchant();
-    payments = await readPayments(CHECKOUT, merchant, BigInt(byIdAs('days', HTMLSelectElement).value));
+    payments = await recentPayments(CHECKOUT, merchant, BigInt(byIdAs('days', HTMLSelectElement).value));
     render();
     updateButtons();
   });
@@ -171,63 +158,31 @@ function updateButtons(): void {
   delegateButton.disabled = sdk === undefined;
 }
 
-/** The merchant's payments in the last `days` days, newest first, read in ranges a public node accepts. */
-async function readPayments(checkout: Address, to: Address, days: bigint): Promise<Payment[]> {
+/** The merchant's payments in the last `days` days, newest first. */
+async function recentPayments(checkout: Address, to: Address, days: bigint): Promise<Payment[]> {
   const head = await publicClient.getBlockNumber();
   const lookback = head > days * BLOCKS_PER_DAY ? head - days * BLOCKS_PER_DAY : 0n;
   const from = CHECKOUT_BLOCK !== undefined && CHECKOUT_BLOCK > lookback ? CHECKOUT_BLOCK : lookback;
-  let unread = 0n;
-  const readNew = readLogs(publicClient, checkout, to);
-  const readOld = readLogs(oldLogsClient, checkout, to);
-  const read = fromTwoNodes({
-    read: (start, end) => patiently(() => readNew(start, end), { isFinal: isDropped }),
-    isDropped,
-    // Free nodes do not keep a testnet's logs for good. The page lists what they still have, and says what is missing.
-    readOld: (start, end) =>
-      patiently(() => readOld(start, end), { pausesMs: [500, 1_000, 2_000] }).catch(() => {
-        unread += end - start + 1n;
-        return [];
-      }),
-    oldWidth: OLD_LOG_CHUNK,
-  });
-  const logs = await readRanges(from, head, read, {
+  const { payments: read, unread } = await readPayments({
+    checkout,
+    merchant: to,
+    from,
+    to: head,
     width: LOG_CHUNK,
-    onProgress(share) {
-      setText('list-status', `Reading the chain… ${Math.floor(share * 100)}%`);
+    // Where calls share a request, one is filled at a time.
+    atOnce: pageRoute().transport.batch?.batchSize ?? 4,
+    logsNode: logsClient,
+    blocksNode: blocksClient,
+    onProgress(text) {
+      setText('list-status', text);
     },
   });
   setText(
     'list-status',
-    `${logs.length} payment${logs.length === 1 ? '' : 's'} since block ${from}.` +
-      (unread > 0n ? ` Not looked into: ${unread} blocks whose logs the public nodes no longer have.` : ''),
+    `${read.length} payment${read.length === 1 ? '' : 's'} since block ${from}.` +
+      (unread > 0 ? ` Not read: ${unread} block${unread === 1 ? '' : 's'} that may hold more. Try again later.` : ''),
   );
-  return logs.reverse().map((log) => ({
-    block: log.blockNumber,
-    tx: log.transactionHash,
-    ref: log.args.invoiceRef,
-    payer: log.args.payer,
-    token: getAddress(log.args.token),
-    amount: log.args.amount,
-  }));
-}
-
-/** The merchant's payments in a range of blocks, from one node. */
-function readLogs(client: PublicClient, checkout: Address, to: Address) {
-  return (fromBlock: bigint, toBlock: bigint) =>
-    client.getContractEvents({
-      address: checkout,
-      abi: checkoutAbi,
-      eventName: 'InvoicePaid',
-      args: { merchant: to },
-      fromBlock,
-      toBlock,
-      strict: true,
-    });
-}
-
-/** Whether the node answered "pruned history unavailable": it has dropped the receipts of a block it would look into. */
-function isDropped(error: unknown): boolean {
-  return error instanceof BaseError && error.walk((cause) => (cause as { code?: unknown }).code === 4444) !== null;
+  return read;
 }
 
 function render(): void {

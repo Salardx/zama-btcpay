@@ -41,7 +41,8 @@ public class SettingsTests
             ("ZAMA_HELPER_URL", "http://helper:8790/zama"),
             ("ZAMA_HELPER_TOKEN", " secret "));
         Assert.Null(settings.Problem);
-        Assert.Equal(new Uri("https://node.example/rpc"), settings.RpcUri);
+        // A node of the owner's own is the only one asked.
+        Assert.Equal((new Uri("https://node.example/rpc"), new Uri("https://node.example/rpc")), (settings.RpcUri, settings.BlocksRpcUri));
         Assert.Equal("0x8eb07abf793505f38adba6302e021aacd4815dbd", settings.Checkout);
         Assert.Equal(12, settings.Confirmations);
         // A trailing slash, so that the helper's routes go under its path.
@@ -75,7 +76,7 @@ public class SettingsTests
         var nym = Read(ChainName.Testnet, ("ZAMA_ROUTE", "nym"), ("ZAMA_HELPER_URL", "http://helper:8790/zama"), ("ZAMA_HELPER_TOKEN", "secret"));
         Assert.Null(nym.Problem);
         Assert.True(nym.ThroughNym);
-        Assert.Equal(new Uri("http://helper:8790/zama/v1/rpc"), nym.RpcUri);
+        Assert.Equal((new Uri("http://helper:8790/zama/v1/rpc"), new Uri("http://helper:8790/zama/v1/rpc/blocks")), (nym.RpcUri, nym.BlocksRpcUri));
         Assert.Equal(("pay-nym.html", "merchant-nym.html"), (nym.PayPage, nym.MerchantPage));
         Assert.Contains("Nym", nym.NodeName);
     }
@@ -92,7 +93,7 @@ public class SettingsTests
         Assert.Contains(named, settings.Problem);
         // Whatever still uses the settings asks the helper, not a node.
         Assert.True(settings.ThroughNym);
-        Assert.Equal(new Uri("http://127.0.0.1:8790/v1/rpc"), settings.RpcUri);
+        Assert.Equal((new Uri("http://127.0.0.1:8790/v1/rpc"), new Uri("http://127.0.0.1:8790/v1/rpc/blocks")), (settings.RpcUri, settings.BlocksRpcUri));
     }
 
     [Fact]

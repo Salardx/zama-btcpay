@@ -4,13 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <title>Demo video · Confidential checkout</title>
+    <title>Demo videos · Confidential checkout</title>
     <meta
       name="description"
-      content="The demo video of a BTCPay Server plugin for confidential cUSDC payments on BNB Smart Chain, with Zama's FHE."
+      content="The demo videos of a BTCPay Server plugin for confidential cUSDC payments on BNB Smart Chain, with Zama's FHE and, on request, through Nym's mixnet."
     />
-    <!-- The Pages workflow (pages.yml) puts this page on the demo site at video/, next to the video, its poster and
-         video.json (the chapters and the run that recorded it), all taken from the latest successful video.yml run. -->
+    <!-- The Pages workflow (pages.yml) puts this page on the demo site at video/, next to the videos, their posters and
+         video.json (the chapters and the run that recorded them), all taken from the latest successful video.yml run.
+         A section shows once video.json has its video's chapters. -->
     <style>
       :root {
         --ink: #16202c;
@@ -75,7 +76,12 @@
         padding: 1.25rem;
       }
 
-      h1 {
+      .card + .card {
+        margin-top: 1.25rem;
+      }
+
+      h1,
+      h2 {
         line-height: 1.25;
         margin: 0 0 0.75rem;
       }
@@ -136,66 +142,86 @@
       <span class="network">BNB Smart Chain testnet · Zama FHE</span>
     </header>
     <main>
-      <section class="card">
-        <h1 id="title">The demo video</h1>
+      <section id="demo" class="card">
+        <h1 id="demo-title">The demo video</h1>
         <p>
           BTCPay Server with the cUSDC plugin, on BNB Smart Chain testnet. The store lets its server read the amounts
           but never spend, a customer pays 12.50 cUSDC, and BTCPay Server settles the invoice, while the chain never
           shows how much was paid. Under three minutes, with captions and no voice.
         </p>
+        <p id="to-nym">A second video, of the same payment through Nym's mixnet, is not recorded yet.</p>
+        <p id="to-nym-below" hidden>
+          The second video, below: <a href="#nym">the same payment, through Nym's mixnet</a>.
+        </p>
         <video
-          id="video"
-          aria-labelledby="title"
+          aria-labelledby="demo-title"
           controls
           playsinline
           preload="metadata"
-          poster="./thumbnail.png"
           src="./zama-btcpay-demo.mp4"
         ></video>
-        <ol id="chapters" class="chapters" aria-label="Chapters"></ol>
+        <ol class="chapters" aria-label="Chapters"></ol>
         <p>
           <a href="../index.html">Try the live demo</a> ·
           <a href="https://github.com/Salardx/zama-btcpay">Code, tests and the plugin</a> ·
           <a href="./zama-btcpay-demo.mp4" download>Download the MP4</a>
         </p>
-        <p id="run" class="hint" hidden>
-          Recorded in GitHub Actions by the repository's <code>video.yml</code>:
-          <a id="run-link" href="https://github.com/Salardx/zama-btcpay/actions/workflows/video.yml"
-            >the run that made this video</a
-          >.
+      </section>
+      <section id="nym" class="card" hidden>
+        <h2 id="nym-title">The same payment, through Nym's mixnet</h2>
+        <p>
+          An encrypted amount still comes from somewhere. Here the customer's browser and wallet and the store's server
+          reach BNB Smart Chain's node and Zama's relayer through Nym's mixnet, which hides their network addresses, and
+          the browser refuses a request that tries to go around.
+        </p>
+        <video aria-labelledby="nym-title" controls playsinline preload="none" src="./zama-btcpay-nym.mp4"></video>
+        <ol class="chapters" aria-label="Chapters"></ol>
+        <p>
+          <a href="https://github.com/Salardx/zama-btcpay/blob/main/ROUTING.md">The routing report</a> ·
+          <a href="./zama-btcpay-nym.mp4" download>Download the MP4</a>
         </p>
       </section>
+      <p id="run" class="hint" hidden>
+        Recorded in GitHub Actions by the repository's <code>video.yml</code>:
+        <a id="run-link" href="https://github.com/Salardx/zama-btcpay/actions/workflows/video.yml">the run</a>.
+      </p>
     </main>
     <script type="module">
-      const video = document.getElementById('video');
-      const list = document.getElementById('chapters');
       const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
       try {
         const response = await fetch('./video.json');
         if (!response.ok) throw new Error(`video.json: ${response.status}`);
         const info = await response.json();
-        for (const { t, title } of info.chapters ?? []) {
-          if (typeof t !== 'number' || typeof title !== 'string') continue;
-          const time = document.createElement('time');
-          time.dateTime = `PT${Math.floor(t)}S`;
-          time.textContent = clock(t);
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.append(time, ' ', title);
-          button.addEventListener('click', () => {
-            video.currentTime = t;
-            video.play().catch(() => {});
-          });
-          const item = document.createElement('li');
-          item.append(button);
-          list.append(item);
+        for (const [name, chapters] of Object.entries(info.chapters)) {
+          const section = document.getElementById(name);
+          const video = section.querySelector('video');
+          video.poster = `./zama-btcpay-${name}.png`;
+          for (const { t, title } of chapters) {
+            const time = document.createElement('time');
+            time.dateTime = `PT${Math.floor(t)}S`;
+            time.textContent = clock(t);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.append(time, ' ', title);
+            button.addEventListener('click', () => {
+              video.currentTime = t;
+              video.play().catch(() => {});
+            });
+            const item = document.createElement('li');
+            item.append(button);
+            section.querySelector('ol').append(item);
+          }
+          section.hidden = false;
         }
-        if (typeof info.run === 'string' && info.run.startsWith('https://github.com/')) {
-          document.getElementById('run-link').href = info.run;
-          document.getElementById('run').hidden = false;
-        }
+        document.getElementById('run-link').href = info.run;
+        document.getElementById('run').hidden = false;
+        const hasNym = info.chapters.nym !== undefined;
+        document.getElementById('to-nym').hidden = hasNym;
+        document.getElementById('to-nym-below').hidden = !hasNym;
+        // A link to the second video came too early for its section.
+        if (location.hash === '#nym') document.getElementById('nym').scrollIntoView();
       } catch {
-        // Without video.json the page shows the video alone.
+        // Without video.json the page shows the first video alone.
       }
     </script>
   </body>

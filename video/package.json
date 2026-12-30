@@ -2,7 +2,7 @@
   "name": "zama-btcpay-video",
   "version": "0.1.0",
   "private": true,
-  "description": "Records the demo video: BTCPay Server with the cUSDC plugin on BNB Smart Chain testnet, in a real browser.",
+  "description": "Records the demo videos: BTCPay Server with the cUSDC plugin on BNB Smart Chain testnet, in a real browser.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -10,6 +10,7 @@
   },
   "scripts": {
     "record": "node record.mjs",
+    "record:nym": "node record-nym.mjs",
     "assemble": "node assemble.mjs",
     "test": "node --test"
   },

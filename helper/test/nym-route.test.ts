@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { text } from 'node:stream/consumers';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -36,18 +37,24 @@ void describe('the route through Nym', () => {
   let answer: (arrival: Arrival) => Answer | Promise<Answer> = usual;
   const world = createServer((req, res) => void receive(req, res));
   let worldHost = '';
+  /** Where the tunnels of the test that runs find the world. */
+  let worldPath = '/0';
   let route: NymRoute | undefined;
   /** What this process, the helper's place, connected to by itself. */
   let direct: string[] = [];
   let liftGuard: () => void = () => undefined;
 
   async function receive(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req as AsyncIterable<Buffer>) chunks.push(chunk);
+    const body = await text(req).catch(() => undefined);
+    // Cut off with its tunnel, or from a tunnel of the test before.
+    if (body === undefined || req.url !== worldPath) {
+      res.destroy();
+      return;
+    }
     const { headers } = req;
     const [url, method, tunnel] = [headers['x-url'], headers['x-method'], headers['x-tunnel']].map(String);
     assert.ok(url !== undefined && method !== undefined && tunnel !== undefined);
-    const arrival = { tunnel, url, method, headers, body: Buffer.concat(chunks).toString() };
+    const arrival = { tunnel, url, method, headers, body };
     arrivals.push(arrival);
     const reply = await answer(arrival);
     if (reply === 'silence') return;
@@ -86,7 +93,6 @@ void describe('the route through Nym', () => {
     world.listen(0, '127.0.0.1');
     await once(world, 'listening');
     worldHost = `127.0.0.1:${(world.address() as AddressInfo).port}`;
-    process.env.WORLD_URL = `http://${worldHost}/`;
     process.env.HELPER_TOKEN = 'a secret of the helper';
   });
   after(() => {
@@ -96,6 +102,8 @@ void describe('the route through Nym', () => {
     world.close();
   });
   beforeEach(() => {
+    worldPath = `/${Number(worldPath.slice(1)) + 1}`;
+    process.env.WORLD_URL = `http://${worldHost}${worldPath}`;
     arrivals = [];
     answer = usual;
     direct = [];
@@ -174,20 +182,23 @@ void describe('the route through Nym', () => {
     assert.equal(status().tunnels, 1);
   });
 
-  void it("asks the chain's node again when it is busy, and passes on what it says in the end", async () => {
+  void it('asks a node again when it is busy, and passes on what it says in the end', async () => {
     const { fetch, status } = open();
     await fetch(NODE);
     const question = { method: 'POST', body: 'question' };
-    const questions = () => arrivals.filter(({ body }) => body === 'question').length;
-    answer = (arrival) =>
-      arrival.body === 'question' && questions() < 3 ? { status: 503, body: 'busy' } : usual(arrival);
-    assert.equal((await fetch(NODE, question)).status, 200);
-    assert.equal(questions(), 3);
+    // The chain's node, and the one that keeps every block.
+    for (const node of [NODE, 'https://blocks.invalid/']) {
+      const questions = () => asked(node).filter(({ body }) => body === 'question').length;
+      const isQuestion = (arrival: Arrival) => arrival.url === node && arrival.body === 'question';
+      answer = (arrival) => (isQuestion(arrival) && questions() < 3 ? { status: 503, body: 'busy' } : usual(arrival));
+      assert.equal((await fetch(node, question)).status, 200);
+      assert.equal(questions(), 3);
 
-    answer = (arrival) => (arrival.body === 'question' ? { status: 429, body: 'slow down' } : usual(arrival));
-    const response = await fetch(NODE, question);
-    assert.deepEqual([response.status, await response.text()], [429, 'slow down']);
-    assert.equal(questions(), 6);
+      answer = (arrival) => (isQuestion(arrival) ? { status: 429, body: 'slow down' } : usual(arrival));
+      const response = await fetch(node, question);
+      assert.deepEqual([response.status, await response.text()], [429, 'slow down']);
+      assert.equal(questions(), 6);
+    }
     assert.equal(status().tunnels, 1);
   });
 
@@ -198,6 +209,72 @@ void describe('the route through Nym', () => {
     assert.equal((await fetch(`${NODE}?closed`)).status, 200);
     assert.equal(asked(`${NODE}?closed`).length, 2);
     assert.equal(status().tunnels, 1);
+  });
+
+  void it('asks one host one question at a time, and another host meanwhile', async () => {
+    const { fetch } = open();
+    await fetch(NODE);
+    let underWay = 0;
+    let most = 0;
+    answer = async (arrival) => {
+      if (!arrival.url.startsWith(`${NODE}?`)) return usual(arrival);
+      most = Math.max(most, ++underWay);
+      await sleep(100);
+      underWay -= 1;
+      return usual(arrival);
+    };
+    const [job, ...questions] = [`${RELAYER}/v2/job`, `${NODE}?1`, `${NODE}?2`, `${NODE}?3`];
+    assert.deepEqual(await answeredInTurn([...questions, job], fetch), [job, ...questions]);
+    assert.equal(most, 1);
+  });
+
+  void it('lets the next question go when one takes too long', async () => {
+    const { fetch } = open({ aloneMs: 100 });
+    await fetch(NODE);
+    answer = async (arrival) => {
+      if (arrival.url === `${NODE}?slow`) await sleep(400);
+      return usual(arrival);
+    };
+    const urls = [`${NODE}?slow`, `${NODE}?next`];
+    assert.deepEqual(await answeredInTurn(urls, fetch), urls.toReversed());
+  });
+
+  void it('does not send what nobody waits for any more', async () => {
+    const { fetch, status } = open();
+    await fetch(NODE);
+    answer = async (arrival) => {
+      if (arrival.url === `${NODE}?slow`) await sleep(300);
+      return usual(arrival);
+    };
+    const slow = fetch(`${NODE}?slow`);
+    await assert.rejects(fetch(`${NODE}?left`, { signal: AbortSignal.timeout(50) }), { name: 'TimeoutError' });
+    const last = fetch(`${NODE}?last`);
+    assert.deepEqual([(await slow).status, (await last).status], [200, 200]);
+    assert.deepEqual([asked(`${NODE}?left`).length, asked(`${NODE}?last`).length], [0, 1]);
+    assert.equal(status().unanswered, 0);
+  });
+
+  void it('ends an old tunnel although somebody had left while waiting for it', async () => {
+    const { fetch, status } = open({ maxAgeMs: 400 });
+    await fetch(NODE);
+    const [first] = tunnelsSeen();
+    answer = async (arrival) => {
+      if (arrival.url === `${NODE}?slow`) await sleep(200);
+      return usual(arrival);
+    };
+    const slow = fetch(`${NODE}?slow`);
+    await assert.rejects(fetch(`${NODE}?left`, { signal: AbortSignal.timeout(50) }), { name: 'TimeoutError' });
+    assert.equal((await slow).status, 200);
+    await until(() => status().tunnels > 1, 'a second tunnel');
+    await until(() => !isRunning(Number(first)), "the end of the first tunnel's process");
+  });
+
+  void it('keeps a tunnel that has answered in time', async () => {
+    const { fetch, status } = open({ answerMs: 400 });
+    await fetch(NODE);
+    await sleep(700);
+    assert.equal(status().tunnels, 1);
+    assert.equal((await fetch(`${NODE}?later`)).status, 200);
   });
 
   void it('starts another tunnel when nothing comes back through the first', async () => {
@@ -243,8 +320,13 @@ void describe('the route through Nym', () => {
     assert.equal((await fetch(`${NODE}?1`)).status, 200);
     const [first] = tunnelsSeen();
     answer = (arrival) => (arrival.tunnel === first ? 'silence' : usual(arrival));
-    assert.equal((await fetch(`${NODE}?2`)).status, 200);
-    assert.notEqual(asked(`${NODE}?2`).at(-1)?.tunnel, first);
+    // The third waits for its turn behind the second.
+    const answers = await Promise.all([fetch(`${NODE}?2`), fetch(`${NODE}?3`)]);
+    assert.deepEqual(
+      answers.map((response) => response.status),
+      [200, 200],
+    );
+    for (const question of ['2', '3']) assert.notEqual(asked(`${NODE}?${question}`).at(-1)?.tunnel, first);
     assert.equal(status().tunnels, 2);
     assert.equal(status().unanswered, 0);
   });
@@ -266,11 +348,12 @@ void describe('the route through Nym', () => {
   });
 
   void it('changes the tunnel before it is too old, and lets the old one finish', async () => {
-    const { fetch, status } = open({ maxAgeMs: 200 });
+    const { fetch, status } = open({ maxAgeMs: 1_000 });
     await fetch(NODE);
     const [first] = tunnelsSeen();
+    // Under way until the next tunnel is there.
     answer = async (arrival) => {
-      if (arrival.url === `${NODE}?slow`) await sleep(500);
+      if (arrival.url === `${NODE}?slow`) await until(() => tunnelsSeen().length > 1, 'a second tunnel');
       return usual(arrival);
     };
     const slow = await Promise.all(Array.from({ length: 5 }, () => fetch(`${NODE}?slow`)));
@@ -279,11 +362,22 @@ void describe('the route through Nym', () => {
       [200, 200, 200, 200, 200],
     );
     assert.deepEqual([...new Set(asked(`${NODE}?slow`).map(({ tunnel }) => tunnel))], [first]);
-    await until(() => status().tunnels > 1, 'a second tunnel');
     await until(() => !isRunning(Number(first)), "the end of the first tunnel's process");
     await fetch(`${NODE}?next`);
     assert.notEqual(asked(`${NODE}?next`)[0]?.tunnel, first);
     assert.equal(status().unanswered, 0);
+  });
+
+  void it('names what each of its tunnels connected to, also those that are gone', async () => {
+    const { fetch, status } = open({ maxAgeMs: 200 });
+    await fetch(NODE);
+    const [first] = tunnelsSeen();
+    // The same world, by another name for the tunnels to come.
+    const otherName = worldHost.replace('127.0.0.1', 'localhost');
+    process.env.WORLD_URL = `http://${otherName}${worldPath}`;
+    await until(() => !isRunning(Number(first)), "the end of the first tunnel's process");
+    await until(() => status().connections.length > 1, 'a tunnel that connects to the other name');
+    assert.deepEqual(status().connections, [worldHost, otherName]);
   });
 
   void it('asks through a quiet tunnel, so that the exit keeps it', async () => {
@@ -301,6 +395,10 @@ void describe('the route through Nym', () => {
     assert.equal((await fetch(NODE)).status, 200);
     assert.deepEqual(status().refused, ['node.invalid:443']);
     assert.deepEqual(status().connections, [worldHost]);
+    // A host that only a call names belongs in the mixnet as much as the ones known from the start.
+    assert.equal((await fetch('https://other.invalid/?around')).status, 200);
+    assert.deepEqual(status().refused, ['node.invalid:443', 'other.invalid:443']);
+    assert.deepEqual(status().connections, [worldHost]);
   });
 
   void it('sends nothing that the exit could read', async () => {
@@ -316,6 +414,13 @@ void describe('the route through Nym', () => {
     await until(() => !isRunning(Number(pid)), "the end of the tunnel's process");
   });
 });
+
+/** Asks for all of them at once, and returns them in the order in which the answers came. */
+async function answeredInTurn(urls: readonly string[], fetch: NymRoute['fetch']): Promise<string[]> {
+  const answered: string[] = [];
+  await Promise.all(urls.map((url) => fetch(url).then(() => answered.push(url))));
+  return answered;
+}
 
 function isRunning(pid: number): boolean {
   try {

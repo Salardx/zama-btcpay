@@ -11,14 +11,14 @@ const FLOWS = {
   ],
   merchant: [
     "payments and the store's delegation, from BNB Smart Chain's node",
-    'old payments that it has dropped, from a second node',
+    "blocks with payments that it has dropped, from BNB Chain's own node",
     "decryption, with Zama's relayer",
   ],
 };
 /** And every tunnel. */
 const SETUP = "the lookups of these names, and an echo service, which tells the exit's address";
 const DIRECT = [
-  "this page and its files, from the store's own server",
+  'this page and its files, from the server it came from',
   "Nym's directory and entry gateway, where the mixnet begins",
   'your wallet, which sends what it has signed by way of the node in its own settings',
   'links to the block explorer, if you follow one',
@@ -47,7 +47,8 @@ export function showNymRoute(page: RoutedPage, { state, exit, tunnels, lastProbl
     lines.push(
       tunnels > 1 && lastProblem !== null
         ? `That tunnel gave out (${lastProblem}). Setting up another through Nym's mixnet…`
-        : "Setting up a tunnel through Nym's mixnet, about half a minute… Connect your wallet meanwhile.",
+        : "Setting up a tunnel through Nym's mixnet… That takes some fifteen seconds, or up to a minute when an exit " +
+            'gives no answer. Connect your wallet meanwhile.',
     );
   }
   if (refused.length > 0) {

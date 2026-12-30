@@ -1,112 +1,125 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { fromTwoNodes, readRanges, type ReadRange } from '../src/ranges.ts';
+import { readRanges, workThrough } from '../src/ranges.ts';
 
 const numbers = (start: bigint, end: bigint) =>
   Array.from({ length: Number(end - start) + 1 }, (_, i) => start + BigInt(i));
+const after = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+void describe('workThrough', () => {
+  void it('returns the results in the order of the items, whichever comes first', async () => {
+    const counts: number[] = [];
+    const work = async (item: number) => {
+      await after(30 - item);
+      return item * 2;
+    };
+    const onDone = (count: number) => counts.push(count);
+    assert.deepEqual(await workThrough([1, 10, 20, 30], { work, atOnce: 3, onDone }), [2, 20, 40, 60]);
+    assert.deepEqual(counts, [1, 2, 3, 4]);
+  });
+
+  void it('has no more items under way than told', async () => {
+    let underWay = 0;
+    let most = 0;
+    const work = async () => {
+      most = Math.max(most, ++underWay);
+      await after(1);
+      underWay--;
+    };
+    await workThrough(numbers(1n, 10n), { work, atOnce: 4 });
+    assert.equal(most, 4);
+  });
+
+  void it('fails with the first failure, and is silent and still after it', async () => {
+    const begun: bigint[] = [];
+    const counts: number[] = [];
+    const work = async (item: bigint) => {
+      begun.push(item);
+      if (item === 1n) throw new Error('refused');
+      await after(5);
+    };
+    const working = workThrough(numbers(1n, 9n), { work, atOnce: 2, onDone: (count) => counts.push(count) });
+    await assert.rejects(working, /refused/);
+    await after(15);
+    assert.deepEqual(begun, [1n, 2n]);
+    assert.deepEqual(counts, []);
+  });
+});
 
 void describe('readRanges', () => {
-  void it('reads every block once, and returns what it found in order', async () => {
+  /** A node on which every block holds one entry, and which has dropped some. */
+  function node(...dropped: bigint[]) {
     const asked: [bigint, bigint][] = [];
+    const read = (start: bigint, end: bigint) => {
+      asked.push([start, end]);
+      return dropped.some((block) => block >= start && block <= end)
+        ? Promise.reject(new Error('pruned history unavailable'))
+        : Promise.resolve(numbers(start, end));
+    };
+    const isDropped = (error: unknown) => (error as Error).message.startsWith('pruned');
+    return { asked, read, isDropped };
+  }
+
+  void it('reads every block once, in ranges', async () => {
+    const { asked, read } = node();
     const shares: number[] = [];
-    const found = await readRanges(
-      7n,
-      41n,
-      async (start, end) => {
-        asked.push([start, end]);
-        // The later ranges answer first.
-        await new Promise((resolve) => setTimeout(resolve, Number(41n - start)));
-        return numbers(start, end);
-      },
-      { width: 10n, atOnce: 3, onProgress: (share) => shares.push(share) },
-    );
-    assert.deepEqual(found, numbers(7n, 41n));
+    const onProgress = (share: number) => shares.push(share);
+    const reading = await readRanges(7n, 46n, { read, width: 10n, atOnce: 1, onProgress });
+    assert.deepEqual(reading, { found: numbers(7n, 46n), dropped: [] });
     assert.deepEqual(asked, [
       [7n, 16n],
       [17n, 26n],
       [27n, 36n],
-      [37n, 41n],
+      [37n, 46n],
     ]);
     assert.deepEqual(shares, [0.25, 0.5, 0.75, 1]);
   });
 
-  void it('has no more requests under way than told', async () => {
-    let underWay = 0;
-    let most = 0;
-    await readRanges(
-      0n,
-      99n,
-      async () => {
-        most = Math.max(most, ++underWay);
-        await new Promise((resolve) => setTimeout(resolve, 1));
-        underWay--;
-        return [];
-      },
-      { width: 10n, atOnce: 4 },
-    );
-    assert.equal(most, 4);
+  void it('tells the dropped blocks, and finds what all others hold', async () => {
+    const dropped = [3n, 5n, 997n, 998n];
+    for (const [from, to] of [
+      [0n, 9_999n],
+      [3n, 1_020n],
+      [990n, 1_000n],
+      [997n, 998n],
+      [998n, 998n],
+      [6n, 996n],
+    ] as const) {
+      const shares: number[] = [];
+      const onProgress = (share: number) => shares.push(share);
+      const reading = await readRanges(from, to, { ...node(...dropped), width: 400n, onProgress });
+      const missing = dropped.filter((block) => block >= from && block <= to);
+      assert.deepEqual(reading.dropped, missing);
+      assert.deepEqual(
+        reading.found,
+        numbers(from, to).filter((block) => !missing.includes(block)),
+      );
+      assert.equal(shares.at(-1), 1);
+      assert.deepEqual(
+        shares,
+        shares.toSorted((a, b) => a - b),
+      );
+    }
   });
 
-  void it('fails with the first refusal, and is silent and still after it', async () => {
-    const asked: bigint[] = [];
-    const shares: number[] = [];
-    const reading = readRanges(
-      0n,
-      999n,
-      async (start) => {
-        asked.push(start);
-        if (start === 0n) throw new Error('refused');
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        return [];
-      },
-      { width: 10n, atOnce: 2, onProgress: (share) => shares.push(share) },
-    );
-    await assert.rejects(reading, /refused/);
-    await new Promise((resolve) => setTimeout(resolve, 15));
-    assert.deepEqual(asked, [0n, 10n]);
-    assert.deepEqual(shares, []);
+  void it('finds a dropped block in few requests, which a node counts, and few rounds, which each take their time', async () => {
+    const { asked, read, isDropped } = node(4_321n);
+    await readRanges(0n, 9_999n, { read, isDropped, width: 10_000n });
+    assert.equal(asked.filter(([start, end]) => start <= 4_321n && end >= 4_321n).length, 8);
+    assert.ok(asked.length <= 29, `${asked.length} requests`);
   });
 
   void it('asks for nothing when there is no block', async () => {
-    assert.deepEqual(await readRanges(5n, 4n, () => Promise.reject(new Error('asked')), { width: 10n }), []);
-  });
-});
-
-void describe('fromTwoNodes', () => {
-  /** Every block holds one entry; the first node refuses each range with one of `dropped`. */
-  function nodes(dropped: readonly bigint[]) {
-    const old: [bigint, bigint][] = [];
-    const read: ReadRange<bigint> = (start, end) =>
-      dropped.some((block) => block >= start && block <= end)
-        ? Promise.reject(new Error('pruned history unavailable'))
-        : Promise.resolve(numbers(start, end));
-    const readOld: ReadRange<bigint> = (start, end) => {
-      old.push([start, end]);
-      return Promise.resolve(numbers(start, end));
-    };
-    const isDropped = (error: unknown) => (error as Error).message.startsWith('pruned');
-    return { old, options: { read, isDropped, readOld, oldWidth: 4n } };
-  }
-
-  void it('asks the other node only for the blocks around those the first has dropped', async () => {
-    const { old, options } = nodes([5n, 60n]);
-    assert.deepEqual(await fromTwoNodes(options)(0n, 63n), numbers(0n, 63n));
-    assert.deepEqual(old, [
-      [4n, 7n],
-      [60n, 63n],
-    ]);
+    const { asked, read } = node();
+    assert.deepEqual(await readRanges(5n, 4n, { read, width: 10n }), { found: [], dropped: [] });
+    assert.deepEqual(asked, []);
   });
 
-  void it('does without the other node when the first has everything', async () => {
-    const { old, options } = nodes([]);
-    assert.deepEqual(await fromTwoNodes(options)(0n, 63n), numbers(0n, 63n));
-    assert.deepEqual(old, []);
-  });
-
-  void it('passes on any other refusal', async () => {
-    const { options } = nodes([]);
-    const read = () => Promise.reject(new Error('Rate limit exceeded'));
-    await assert.rejects(fromTwoNodes({ ...options, read })(0n, 63n), /Rate limit/);
+  void it('fails with any other refusal, and with this one when nobody told it apart', async () => {
+    const { read, isDropped } = node(3n);
+    const busy = () => Promise.reject(new Error('Rate limit exceeded'));
+    await assert.rejects(readRanges(0n, 63n, { read: busy, isDropped, width: 10n }), /Rate limit/);
+    await assert.rejects(readRanges(0n, 63n, { read, width: 10n }), /pruned/);
   });
 });

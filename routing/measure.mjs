@@ -9,7 +9,7 @@
 // It needs `npm ci` in ../helper, ../web and ../video, `npm run build` in ../web, and Chrome; --capture needs tshark and
 // sudo. The keys of the store and of the helper are made for the run and dropped with it. It writes out/<route>.json,
 // which report.mjs turns into tables, and a screenshot of the pay page.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -39,6 +39,8 @@ const CHECKOUT = Object.values(
 )[0];
 /** How many blocks the plugin asks for in one request. */
 const LISTENER_SPAN = 5_000;
+/** The helper's endpoint for each node that the plugin asks: the second for blocks whose logs the first dropped. */
+const ENDPOINTS = { [NODE]: '/v1/rpc', [WALLET_NODE]: '/v1/rpc/blocks' };
 
 const launchChrome = () =>
   createRequire(at('../video/package.json'))('playwright').chromium.launch({ channel: 'chrome' });
@@ -78,12 +80,17 @@ export async function measure({
     flows,
     payments: [],
     failures: [],
-    /** The address that the outside sees, by who asked. */
-    addresses: {},
+    /** For each list that the merchant page made: how many blocks came from the second node. */
+    dropped: [],
+    /** The address that the outside sees, by who asked: the pay page once in each round. */
+    addresses: { pages: [] },
     /** What came of requests that tried to go around the route, by place and way. */
     around: [],
-    /** How many tunnels each page opened. */
-    tunnels: [],
+    /**
+     * Each page opened: how many tunnels it had, whether it could work with one, and where its WebSockets went, those
+     * of its frames and workers included, as the browser tells.
+     */
+    pages: [],
   };
   const save = () => {
     result.minutes = Math.round((performance.now() - started) / 6_000) / 10;
@@ -100,7 +107,31 @@ export async function measure({
     log: (line) => log(`wallet: ${line}`),
   });
   const store = wallet.address('store');
-  const browser = await launch();
+  let browser;
+
+  /** Takes a step that all the rounds need, up to three times: a node or an exit can be out for a moment. */
+  async function insist(what, step) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await step();
+      } catch (error) {
+        if (attempt === 3) throw error;
+        log(`${what}, attempt ${attempt}: ${error.message.split('\n')[0]}`);
+        await sleep(5_000);
+      }
+    }
+  }
+
+  /** What the server asks: asked again when it fails, as the plugin does. */
+  const patient = (probe) => async () => {
+    try {
+      return await probe();
+    } catch (error) {
+      log(`asked again: ${error.message}`);
+      await sleep(3_000);
+      return undefined;
+    }
+  };
 
   async function newContext() {
     const context = await browser.newContext({ viewport: { width: 1100, height: 900 }, colorScheme: 'light' });
@@ -115,15 +146,20 @@ export async function measure({
   async function open(context, name, query, account) {
     wallet.use(account);
     const page = await context.newPage();
-    const opened = { page: name, tunnels: 0 };
+    const opened = { page: name, tunnels: 0, isReady: false, sockets: [] };
+    result.pages.push(opened);
     page.on('frameattached', () => (opened.tunnels += 1));
+    page.on('websocket', (socket) => {
+      const { hostname, port } = new URL(socket.url());
+      opened.sockets.push(`${hostname}:${port || 443}`);
+    });
     page.on('pageerror', (error) => log(`${name} page: ${error.message}`));
     await page.goto(`${site.url}/${name}${throughNym ? '-nym' : ''}.html?${new URLSearchParams(query)}`);
     if (throughNym) {
-      result.tunnels.push(opened);
       const ready = await until(`the ${name} page's tunnel`, 400_000, async () =>
         (await notesOf(page)).find(({ id, text }) => id === 'route' && text === 'ready'),
       );
+      opened.isReady = true;
       took('tunnel, a page', ready.at);
     }
     return page;
@@ -142,21 +178,25 @@ export async function measure({
   /** The store lets the helper's key read its amounts: once a run, on the merchant page. */
   async function delegate() {
     const context = await newContext();
-    const page = await open(context, 'merchant', { merchant: store, delegate: helper.address }, 'store');
-    await page.locator('#wallets button').first().click();
-    await shows(page, 'decrypt-status', /^Connected/);
-    await page.locator('#delegate').click();
-    await shows(page, 'delegate-status', /^Delegated/);
-    await context.close();
+    try {
+      const page = await open(context, 'merchant', { merchant: store, delegate: helper.address }, 'store');
+      await page.locator('#wallets button').first().click();
+      await shows(page, 'decrypt-status', /^Connected/);
+      await page.locator('#delegate').click();
+      await shows(page, 'delegate-status', /^Delegated/);
+    } finally {
+      await context.close();
+    }
   }
 
+  /** The customer's part. Returns the payment's transaction. */
   async function pay(ref) {
     const context = await newContext();
     try {
       const page = await open(context, 'pay', { merchant: store, amount: AMOUNT, ref, label: 'Coffee' }, 'payer');
       const echo = await page.evaluate(askEcho, ECHO);
       took('echo', echo.ms);
-      result.addresses.page = echo.ip;
+      result.addresses.pages.push(echo.ip);
 
       await page.locator('#wallets button').first().click();
       await shows(page, 'usdc-balance', /USDC/);
@@ -167,10 +207,14 @@ export async function measure({
         if (!(await button.isVisible())) continue;
         log(await button.innerText());
         await button.click();
-        await button.waitFor({ state: 'hidden', timeout: 300_000 });
+        await until(`the ${step}`, 300_000, async () => {
+          await noError(page);
+          return button.isHidden();
+        });
       }
       await page.locator('#pay-button').click();
       const outcome = await until('the payment', 600_000, async () => {
+        await noError(page);
         const title = await textOf(page, 'done-title');
         if (/could not decrypt/.test(await textOf(page, 'done-text'))) throw new Error('paid, but not decrypted');
         return /^(Paid|Nothing)/.test(title) && title;
@@ -178,23 +222,22 @@ export async function measure({
       const tx = (await page.locator('#chain-view a').first().getAttribute('href')).split('/').at(-1);
       log(`${outcome}: ${tx}`);
       if (outcome !== `Paid ${AMOUNT} cUSDC`) throw new Error(outcome);
-      result.payments.push(tx);
 
       const notes = await notesOf(page);
       took('balances', span(notes, ['click', /^wallets$/], ['usdc-balance', /USDC/]));
       took('reveal', span(notes, ['click', /^reveal$/], ['cusdc-balance', /cUSDC/]));
-      took('encryption', span(notes, ['pay-status', /^Encrypting/], ['pay-status', /^Confirm the payment/]));
+      took('encryption', span(notes, ['pay-status', /^Encrypting/], ['pay-status', /^Confirm/]));
       took('wallet', span(notes, ['pay-status', /^Confirm the payment/], ['pay-status', /^Sent as/]));
       took('receipt', span(notes, ['pay-status', /^Sent as/], ['done-title', /^Payment sent/]));
       took('amount', span(notes, ['done-title', /^Payment sent/], ['done-title', /^Paid/]));
       took('payment', span(notes, ['pay-status', /^Encrypting/], ['done-title', /^Paid/]));
 
-      if (result.payments.length === 1)
-        await page.screenshot({ path: join(at('./out/'), `${route}.png`), fullPage: true });
+      if (result.rounds === 0) await page.screenshot({ path: join(at('./out/'), `${route}.png`), fullPage: true });
       await tryAround('pay', page);
       if (throughNym) log(`databases in the browser: ${await databasesOf(page)}`);
       await page.close();
       if (throughNym) log(`databases once the page is closed: ${await databasesLeft(context)}`);
+      return tx;
     } finally {
       await context.close();
     }
@@ -208,13 +251,13 @@ export async function measure({
     return databasesOf(page);
   }
 
-  /** What the plugin asks of the chain's node: by way of the helper, or of the node itself on the direct route. */
-  async function chain(flow, method, params) {
+  /** What the plugin asks of the chain's nodes: by way of the helper, or of the node itself on the direct route. */
+  async function chain(flow, method, params, node = NODE) {
     const body = { jsonrpc: '2.0', id: 1, method, params };
     const since = performance.now();
     const answer = throughNym
-      ? await helper.ask('/v1/rpc', body)
-      : await fetch(NODE, {
+      ? await helper.ask(ENDPOINTS[node], body)
+      : await fetch(node, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
@@ -226,28 +269,41 @@ export async function measure({
 
   /** The server's part: finds the payment as the plugin's listener does, and has its amount decrypted. */
   async function settle(ref) {
-    const event = await until('the payment in the logs', 120_000, async () => {
+    const findPayment = async () => {
       const newest = Number(await chain('newest block, the server', 'eth_blockNumber', []));
       const [fromBlock, toBlock] = [newest - LISTENER_SPAN + 1, newest].map((block) => `0x${block.toString(16)}`);
       const filter = { address: CHECKOUT, topics: [INVOICE_PAID], fromBlock, toBlock };
       const logs = await chain('payment logs, the server', 'eth_getLogs', [filter]);
       return logs.find(({ topics }) => topics[1] === ref);
-    });
+    };
+    const event = await until('the payment in the logs', 120_000, patient(findPayment));
     const [token, handle] = [`0x${event.data.slice(26, 66)}`, `0x${event.data.slice(66, 130)}`];
-    // Zama's services take a while to see a new delegation: the plugin asks again as well.
-    const { values, ms } = await until('the amount from the helper', 300_000, async () => {
+    // Zama's services take a while to see a new delegation. What counts is the try that gives the amount.
+    const decrypt = async () => {
       const since = performance.now();
-      try {
-        const answer = await helper.ask('/v1/decrypt', { delegator: store, contract: token, handles: [handle] });
-        return { ...answer, ms: performance.now() - since };
-      } catch (error) {
-        if (error.status !== 403 && error.status !== 503) throw error;
-        await sleep(5_000);
-        return undefined;
-      }
-    });
+      const answer = await helper.ask('/v1/decrypt', { delegator: store, contract: token, handles: [handle] });
+      return { ...answer, ms: performance.now() - since };
+    };
+    const { values, ms } = await until('the amount from the helper', 300_000, patient(decrypt));
     if (values[handle] !== UNITS) throw new Error(`the helper decrypted ${values[handle]}, not ${UNITS}`);
     took('amount, the server', ms);
+    await readBlock(event.blockNumber, ref);
+  }
+
+  /**
+   * Finds the payment as the listener does when the node has dropped its logs: by its block's header, whose filter tells
+   * the listener that the block may hold a payment, and then by the block's receipts. The second node may be some blocks
+   * behind the first, so what counts is the try that finds it.
+   */
+  async function readBlock(number, ref) {
+    const findPayment = async () => {
+      const since = performance.now();
+      const header = await chain(undefined, 'eth_getBlockByNumber', [number, false], WALLET_NODE);
+      const receipts = header && (await chain(undefined, 'eth_getBlockReceipts', [number], WALLET_NODE));
+      const isThere = receipts?.some(({ logs }) => logs.some(({ topics }) => topics[1] === ref));
+      return isThere ? performance.now() - since : undefined;
+    };
+    took('block, the server', await until('the payment in its block', 120_000, patient(findPayment)));
   }
 
   async function lookAtPayments() {
@@ -258,7 +314,8 @@ export async function measure({
       await shows(page, 'delegate-status', /^(Active|No active)/);
       await page.locator('#days').selectOption('1');
       await page.locator('#list-button').click();
-      await shows(page, 'list-status', /since block/);
+      const listed = await shows(page, 'list-status', /since block/);
+      if (listed.includes('Not read')) throw new Error(`the list is not whole: ${listed}`);
       await page.locator('#wallets button').first().click();
       await shows(page, 'decrypt-status', /^Connected/);
       await page.locator('#decrypt').click();
@@ -267,6 +324,8 @@ export async function measure({
       took('delegation', span(notes, ['click', /^check$/], ['delegate-status', /active/i]));
       took('listing', span(notes, ['click', /^list-button$/], ['list-status', /since block/]));
       took('list amounts', span(notes, ['click', /^decrypt$/], ['total', /^Total/]));
+      const older = notes.findLast(({ id, text }) => id === 'list-status' && /older blocks/.test(text));
+      result.dropped.push(Number(/ of (\d+)$/.exec(older?.text)?.[1] ?? 0));
       await tryAround('merchant', page);
     } finally {
       await context.close();
@@ -287,17 +346,19 @@ export async function measure({
   }
 
   try {
+    browser = await launch();
     for (const ready of await Promise.all([helper.ready(), walletNode?.ready()]))
       if (throughNym) took('tunnel, a program', ready);
-    await wallet.fund('payer', store, STORE_GAS);
-    await delegate();
+    await insist("the store's gas", () => wallet.fund('payer', store, STORE_GAS));
+    await insist('the delegation', delegate);
     for (let attempt = 1; result.rounds < rounds && attempt <= rounds + 2; attempt++) {
       log(`round ${result.rounds + 1}, attempt ${attempt}`);
       const ref = `0x${randomBytes(32).toString('hex')}`;
       try {
-        await pay(ref);
+        const tx = await pay(ref);
         await settle(ref);
         await lookAtPayments();
+        result.payments.push(tx);
         result.rounds += 1;
       } catch (error) {
         const reason = error.message.split('\n')[0];
@@ -314,11 +375,16 @@ export async function measure({
       const route = await until(`the exit of the ${name}'s tunnel`, 200_000, ended).catch(status);
       result.programs.push({ name, ...(await probe(NODE)), route });
     }
-    const [server, wallets] = result.programs.map(({ route }) => route.exit);
-    const own = throughNym ? undefined : (await (await fetch(ECHO)).json()).ip;
-    Object.assign(result.addresses, { server: own ?? server, wallet: own ?? wallets });
+    if (throughNym) {
+      const [server, wallets] = result.programs.map(({ route }) => route.exit);
+      Object.assign(result.addresses, { server, wallet: wallets });
+    } else {
+      // This route has no wallet node, and its helper asks no echo service: this program asks in their place.
+      const { ip } = await insist('the echo service', () => askEcho(ECHO));
+      result.addresses.machine = ip;
+    }
   } finally {
-    await browser.close();
+    await browser?.close();
     site.close();
     helper.stop();
     walletNode?.stop();
@@ -369,20 +435,26 @@ const textOf = (page, id) => page.evaluate((id) => document.getElementById(id).t
 const databasesOf = (page) =>
   page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name).join(', ') || 'none');
 
+/** Throws what the page marks as an error, if it marks anything. */
+async function noError(page) {
+  const failed = await page.evaluate(() => document.querySelector('p.status.error')?.textContent);
+  if (failed) throw new Error(`the page says: ${failed}`);
+}
+
 /** Waits until an element's text matches. What the page marks as an error ends the wait. */
 function shows(page, id, pattern) {
   return until(`#${id}`, 400_000, async () => {
-    const failed = await page.evaluate(() => document.querySelector('p.status.error')?.textContent);
-    if (failed) throw new Error(`the page says: ${failed}`);
+    await noError(page);
     const text = await textOf(page, id);
     return pattern.test(text) && text;
   });
 }
 
-/** Runs in a page: the address that the outside sees, by the page's own `fetch`. */
+/** Runs in a page, and here on the direct route: the address that the outside sees, by the plain `fetch`. */
 async function askEcho(url) {
   const since = performance.now();
   const { ip } = await (await fetch(url)).json();
+  if (!ip) throw new Error('the echo service named no address');
   return { ip, ms: performance.now() - since };
 }
 
@@ -398,6 +470,7 @@ async function goAround([node, way]) {
     }),
   );
   const answer = await new Promise((done) => {
+    setTimeout(done, 30_000);
     if (way === 'WebSocket') {
       const socket = new WebSocket(url);
       socket.onopen = () => {
@@ -481,7 +554,7 @@ function run(name, script, env, status) {
     /** What probe.mjs saw, and what came of its own tries. */
     async probe(url) {
       child.send(url);
-      const [answer] = await once(child, 'message');
+      const [answer] = await once(child, 'message', { signal: AbortSignal.timeout(120_000) });
       return answer;
     },
     stop: () => child.kill(),
@@ -575,8 +648,11 @@ async function listen() {
   return async () => {
     await sleep(2_000);
     isDone = true;
-    spawnSync('sudo', ['pkill', '-INT', 'tshark']);
-    await ended;
+    spawn('sudo', ['pkill', '-INT', 'tshark'], { stdio: 'inherit' });
+    // Each name came as it was heard, so a tshark that does not end costs none of them, nor the rest of the results.
+    const stillThere = sleep(60_000, 'tshark was told to end a minute ago, and still runs', { ref: false });
+    const trouble = await Promise.race([ended, stillThere]);
+    if (trouble) console.log(trouble);
     return [...heard.values()];
   };
 }

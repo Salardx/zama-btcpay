@@ -4,8 +4,10 @@
     <meta charset="utf-8" />
     <title>Confidential cUSDC payments for BTCPay Server</title>
     <!--
-      The video's title cards, one per #hash: title, problem, idea, how, closing. record.mjs opens this file and moves
-      from card to card; ?repo= and ?demo= (https links) add the code and the live demo to the closing card.
+      The videos' title cards, one per #hash: title, problem, idea, how, closing, and nym-title, nym-problem, nym-seen,
+      nym-closing for the one through Nym's mixnet. The recorder opens this file and moves from card to card; what it
+      gives in the query fills the rows of that name: ?repo= and ?demo= add the code and the live demo to the closing
+      cards.
     -->
     <style>
       :root {
@@ -253,6 +255,19 @@
         margin: 0;
       }
 
+      .facts.wide {
+        gap: 20px;
+        font-size: 29px;
+      }
+
+      .facts.wide dt {
+        min-width: 400px;
+      }
+
+      .facts.wide .mono {
+        font-size: 29px;
+      }
+
       .mono {
         font-family: 'Liberation Mono', 'DejaVu Sans Mono', monospace;
         font-size: 22px;
@@ -339,11 +354,11 @@
           <dt>Contract</dt>
           <dd class="mono">0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE</dd>
         </div>
-        <div id="repo" hidden>
+        <div data-value="repo" hidden>
           <dt>Code</dt>
           <dd class="mono"></dd>
         </div>
-        <div id="demo" hidden>
+        <div data-value="demo" hidden>
           <dt>Live demo</dt>
           <dd class="mono"></dd>
         </div>
@@ -351,14 +366,93 @@
       <p class="foot"><span>ConfidentialCheckout on BNB Smart Chain testnet</span><span>Zama track</span></p>
     </section>
 
+    <section id="nym-title" class="card">
+      <span class="chip">BNB Privacy Hackathon · Nym track</span>
+      <h1>The same payment, through Nym's mixnet</h1>
+      <p class="lead">
+        The amount was private already. Now BNB Smart Chain's node and Zama's relayer no longer learn where a customer
+        pays from, or where the store's server stands.
+      </p>
+      <p class="foot"><span>BNB Smart Chain testnet</span><span>Nym mix-fetch</span><span>BTCPay Server 2.4.7</span></p>
+    </section>
+
+    <section id="nym-problem" class="card">
+      <p class="kicker">What is left open</p>
+      <h2>Encrypted amounts still come from somewhere</h2>
+      <ul class="rows">
+        <li>
+          <strong>BNB Smart Chain's node</strong
+          ><span>Sees which device reads a balance or sends a payment, and for which wallet.</span>
+        </li>
+        <li>
+          <strong>Zama's relayer</strong
+          ><span>Sees which device encrypts an amount, and which server has it decrypted.</span>
+        </li>
+        <li>
+          <strong>Whoever reads their logs</strong
+          ><span>Can tie a wallet to a household, and a store's till to its server.</span>
+        </li>
+      </ul>
+    </section>
+
+    <section id="nym-seen" class="card">
+      <p class="kicker">Seen from outside</p>
+      <h2>One echo service, asked from four places for this recording</h2>
+      <dl class="facts wide">
+        <div data-value="device" hidden>
+          <dt>This machine, directly</dt>
+          <dd class="mono"></dd>
+        </div>
+        <div data-value="page" hidden>
+          <dt>The customer's browser</dt>
+          <dd class="mono"></dd>
+        </div>
+        <div data-value="wallet" hidden>
+          <dt>The customer's wallet</dt>
+          <dd class="mono"></dd>
+        </div>
+        <div data-value="server" hidden>
+          <dt>The store's server</dt>
+          <dd class="mono"></dd>
+        </div>
+      </dl>
+      <p class="note">
+        All of them run on the same machine. The last three asked through Nym's mixnet, each by a tunnel of its own, and
+        the echo service saw where that tunnel ends.
+      </p>
+    </section>
+
+    <section id="nym-closing" class="card">
+      <span class="chip">Open source · MIT</span>
+      <h1>Private amounts, private connections</h1>
+      <dl class="facts">
+        <div>
+          <dt>Routing report</dt>
+          <dd>Every flow, mixnet or direct and why, and what a payment takes on both routes: ROUTING.md</dd>
+        </div>
+        <div>
+          <dt>The check</dt>
+          <dd>The browser and the store's server refuse what would go around, and say so</dd>
+        </div>
+        <div data-value="repo" hidden>
+          <dt>Code</dt>
+          <dd class="mono"></dd>
+        </div>
+        <div data-value="demo" hidden>
+          <dt>Live demo</dt>
+          <dd class="mono"></dd>
+        </div>
+      </dl>
+      <p class="foot"><span>Confidential cUSDC on BNB Smart Chain testnet</span><span>Nym track</span></p>
+    </section>
+
     <script>
       const params = new URLSearchParams(location.search);
-      for (const name of ['repo', 'demo']) {
-        const value = params.get(name) ?? '';
-        if (!value.startsWith('https://')) continue;
-        const row = document.getElementById(name);
-        row.querySelector('dd').textContent = value.slice('https://'.length);
-        row.hidden = false;
+      for (const [name, value] of params) {
+        for (const row of document.querySelectorAll(`[data-value="${name}"]`)) {
+          row.querySelector('dd').textContent = value.replace(/^https:\/\//, '');
+          row.hidden = false;
+        }
       }
       const show = () => {
         const name = location.hash.slice(1) || 'title';

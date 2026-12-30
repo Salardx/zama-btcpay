@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { request, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { keccak256 } from 'viem';
 
@@ -24,13 +25,14 @@ void describe('the wallet node', () => {
   /** What the chain's node answers, or undefined when no answer comes back. */
   let answer: (call: RpcCall) => Answer | undefined = () => ({ result: '0x61' });
   /** What it answers to a single call in place of JSON-RPC, if anything. */
-  let raw: (call: RpcCall) => Response | undefined = () => undefined;
+  let raw: (call: RpcCall, wallet: AbortSignal) => Response | undefined | Promise<Response> = () => undefined;
   const route = {
     async fetch(input: string | URL | Request, init?: RequestInit) {
-      const { url, body } = { url: new Request(input).url, body: await new Request(input, init).text() };
+      const sent = new Request(input, init);
+      const { url, body } = { url: sent.url, body: await sent.text() };
       asked.push({ url, body });
       const calls = JSON.parse(body) as RpcCall | RpcCall[];
-      const other = Array.isArray(calls) ? undefined : raw(calls);
+      const other = Array.isArray(calls) ? undefined : await raw(calls, sent.signal);
       if (other !== undefined) return other;
       const answered = [calls].flat().map((call) => {
         const said = answer(call);
@@ -180,6 +182,30 @@ void describe('the wallet node', () => {
       { jsonrpc: '2.0', id: 1, result: HASH },
       { jsonrpc: '2.0', id: 2, error: { code: -32603, message } },
     ]);
+  });
+
+  void it('lets go of a question when the wallet has left, and of no transaction', async () => {
+    const wallets = new Map<string, AbortSignal>();
+    raw = ({ method }, wallet) => {
+      wallets.set(method, wallet);
+      return new Promise((_, reject) => {
+        wallet.addEventListener('abort', () => {
+          reject(new Error('nobody waits for it any more'));
+        });
+      });
+    };
+    const url = `http://127.0.0.1:${port}/`;
+    const methods = ['eth_blockNumber', 'eth_sendRawTransaction'];
+    for (const method of methods) {
+      const body = JSON.stringify(rpc(method, RAW));
+      const signal = AbortSignal.timeout(100);
+      await assert.rejects(fetch(url, { method: 'POST', body, signal }), { name: 'TimeoutError' });
+    }
+    await sleep(100);
+    assert.deepEqual(
+      methods.map((method) => wallets.get(method)?.aborted),
+      [true, false],
+    );
   });
 
   void it('tells the wallet in its own language when no answer comes back', async () => {

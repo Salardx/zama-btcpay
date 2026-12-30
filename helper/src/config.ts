@@ -10,6 +10,8 @@ export interface HelperConfig {
   readonly port: number;
   /** BNB Smart Chain testnet JSON-RPC; by default the public node that Zama's SDK names, or LOGS_NODE through Nym. */
   readonly rpcUrl: string;
+  /** Asked for blocks whose logs LOGS_NODE has dropped: the SDK's node, which has every block, or the one that was named. */
+  readonly blocksUrl: string;
   /** How the helper reaches the chain's node and Zama's relayer: straight from this server, or through Nym's mixnet. */
   readonly route: 'direct' | 'nym';
 }
@@ -56,6 +58,7 @@ export function readConfig(env: Readonly<Record<string, string | undefined>>): H
     problems.push(`HELPER_ROUTE must be "direct" or "nym", not "${route}".`);
   }
 
+  const blocksUrl = setting('HELPER_RPC_URL') ?? bscTestnet.network;
   const rpcUrl = setting('HELPER_RPC_URL') ?? (route === 'nym' ? LOGS_NODE : bscTestnet.network);
   if (!URL.canParse(rpcUrl) || !/^https?:\/\//.test(rpcUrl)) {
     problems.push('HELPER_RPC_URL must be an http(s) URL.');
@@ -64,5 +67,13 @@ export function readConfig(env: Readonly<Record<string, string | undefined>>): H
   }
 
   if (problems.length > 0) throw new ConfigError(problems);
-  return { delegateKey: delegateKey as Hex, token, host, port, rpcUrl, route: route as HelperConfig['route'] };
+  return {
+    delegateKey: delegateKey as Hex,
+    token,
+    host,
+    port,
+    rpcUrl,
+    blocksUrl,
+    route: route as HelperConfig['route'],
+  };
 }

@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
-import { ROUTED, withKinds } from './hosts.mjs';
+import { GATEWAY_PORT, ROUTED, kindOf, withKinds } from './hosts.mjs';
 
 const EXPLORER = 'https://testnet.bscscan.com';
 const START = '<!-- measured: routing/report.mjs writes from here -->';
@@ -18,20 +18,23 @@ const END = '<!-- to here -->';
 const FLOWS = {
   'tunnel, a page': 'Tunnel setup, a page: from opening it to the first answer through Nym',
   'tunnel, a program': 'Tunnel setup, the helper or the wallet node: from its start to the first answer through Nym',
-  echo: 'Pay page: one small request, to the echo service',
+  echo: 'Pay page: a small request to a new host, the echo service, with its name lookup and its connection',
   balances: 'Pay page: balance and approval, two chain reads',
   reveal: "Pay page: decrypting the customer's balance, chain and relayer",
-  encryption: 'Pay page: encrypting the amount, its proof checked by the relayer',
+  encryption:
+    "Pay page: checking Zama's key on Ethereum's test network, encrypting the amount, its proof checked by the relayer, and the approval once more",
   wallet: 'Wallet: nonce, gas and gas price, the signed payment and its block',
   receipt: "Pay page: the payment's receipt, from the chain",
-  amount: 'Pay page: decrypting what was paid, relayer',
+  amount: 'Pay page: decrypting what was paid, chain and relayer',
   payment: 'Pay page: the whole payment, from encrypting the amount to showing what was paid',
   delegation: 'Merchant page: checking the delegation, one chain read',
-  listing: "Merchant page: a day's payments, twenty log reads or more",
+  listing: "Merchant page: a day's payments, twenty log reads or more, and the blocks that the node has dropped",
   'list amounts': 'Merchant page: decrypting the list, chain and relayer',
   'newest block, the server': 'Server: the newest block',
   'payment logs, the server': 'Server: payment logs of 5,000 blocks',
-  'amount, the server': "Server: decrypting a payment's amount, chain and relayer",
+  'amount, the server': "Server: decrypting a payment's amount, chain and relayer, the try that succeeded",
+  'block, the server':
+    "Server: finding a payment by its block's header and receipts, as when the node has dropped its logs",
 };
 
 /** The helper and the wallet node: on the route through Nym both have to be looked at. */
@@ -62,18 +65,50 @@ export function duration(times) {
 
 const count = (number, thing) => `${number} ${thing}${number === 1 ? '' : 's'}`;
 
+/** "none", "3" or "2 to 4". */
+function range(numbers) {
+  if (numbers.length === 0) return 'not measured';
+  const [least, most] = [Math.min(...numbers), Math.max(...numbers)];
+  if (most === 0) return 'none';
+  return least === most ? `${most}` : `${least} to ${most}`;
+}
+
+/** On the direct route, which has no wallet node and whose helper asks no echo service. */
+const BY_US = ' (asked by the measuring program)';
+
+const listed = (items) => [...new Set(items)].join(', ') || 'none';
+
+/** What a connection's "host:port" is of the mixnet's own: its `directory`, one of its entry gateways, or nothing. */
+function entranceAt(to) {
+  const [, host, port] = /^(.*?)(?::(\d+))?$/.exec(to);
+  if (kindOf(host, Number(port)) !== 'nym') return undefined;
+  return Number(port) === GATEWAY_PORT ? 'gateway' : 'directory';
+}
+const isGateway = (to) => entranceAt(to) === 'gateway';
+
 /** Every check with what the direct route shows, which proves that the check can tell, and what the Nym route shows. */
 export function checks(direct, nym) {
   const found = [];
   const check = (what, control, outcome, passed) => found.push({ what, control, outcome, passed: Boolean(passed) });
 
-  for (const [place, label] of [
-    ['page', 'Address that an echo service sees, asked from the pay page'],
-    ['wallet', 'Address that it sees, asked by the wallet node'],
-    ['server', "Address that it sees, asked by the store's helper"],
+  const [ownPages, exitPages] = [direct, nym].map(({ addresses }) => addresses.pages ?? []);
+  const machine = [direct.addresses.machine];
+  const ownAddresses = [...ownPages, ...machine];
+  for (const [label, own, exits, who = ''] of [
+    ['Address that an echo service sees, asked from the pay page', ownPages, exitPages],
+    ['Address that it sees, asked by the wallet node', machine, [nym.addresses.wallet], BY_US],
+    ["Address that it sees, asked by the store's helper", machine, [nym.addresses.server], BY_US],
   ]) {
-    const [own, exit] = [direct.addresses[place], nym.addresses[place]];
-    check(label, `${own}, the machine's own`, `${exit}, Nym's exit`, own && exit && own !== exit);
+    const [before, behind] = [own, exits].map((all) => all.map((address) => address || '**no address**'));
+    check(
+      label,
+      `the machine's own${who}: ${listed(before)}`,
+      `${new Set(behind).size > 1 ? "Nym's exits" : "Nym's exit"}: ${listed(behind)}`,
+      own.length > 0 &&
+        exits.length > 0 &&
+        [...own, ...exits].every(Boolean) &&
+        !exits.some((exit) => ownAddresses.includes(exit)),
+    );
   }
 
   for (const { where, ways, hasControl = true } of PLACES)
@@ -118,10 +153,37 @@ export function checks(direct, nym) {
   const [byItself, leaks] = [direct, nym].map(({ programs = [] }) => programs.flatMap(({ opened }) => opened));
   const places = (hosts) => `${hosts.length}, to ${[...new Set(hosts)].join(', ')}`;
   check(
-    "Connections that these processes opened themselves (Node's net.client.socket)",
+    "Connections that these processes opened themselves, and threads that they started, by Node's own notices",
     byItself.length === 0 ? 'none' : places(byItself),
     leaks.length === 0 ? 'none' : `**${places(leaks)}**`,
     leaks.length === 0 && byItself.length > 0 && asked.size === PROGRAMS,
+  );
+  // A connection to a bare address has no name that could be heard on the wire. The guard in a tunnel's process notes it,
+  // and the browser tells of a page's WebSockets: the one thing that a tunnel's frame may open to anyone.
+  const entrances = (nym.programs ?? []).map(({ route }) => route.connections ?? []);
+  const elsewhere = entrances.flat().filter((to) => !entranceAt(to));
+  check(
+    'Connections of the processes that hold their tunnels, by the guard in each',
+    'has no such process',
+    elsewhere.length > 0
+      ? `**${listed(elsewhere)}**`
+      : `only Nym's directory and gateways: ${listed(entrances.flat())}`,
+    entrances.length === PROGRAMS && entrances.every((all) => all.some(isGateway)) && elsewhere.length === 0,
+  );
+  const [ownTries, sockets] = [direct, nym].map(({ pages = [] }) => pages.flatMap((page) => page.sockets));
+  const astray = sockets.filter((to) => !isGateway(to));
+  // A page that worked has a gateway. Where the browser told of none, it may have told of too little.
+  const working = (nym.pages ?? []).filter(({ isReady }) => isReady);
+  const untold = working.filter((page) => !page.sockets.some(isGateway));
+  check(
+    "WebSockets of the pages, their workers and their tunnels' frames, by the browser",
+    `${ownTries.length}, to ${listed(ownTries)}`,
+    astray.length > 0
+      ? `**${listed(astray)}**`
+      : working.length === 0 || untold.length > 0
+        ? `**none was seen from ${working.length === 0 ? 'any page' : `${count(untold.length, 'page')} that worked`}**`
+        : `${sockets.length} in ${count(nym.pages.length, 'page')}, all to Nym's entry gateways`,
+    ownTries.length > 0 && working.length > 0 && untold.length === 0 && astray.length === 0,
   );
 
   if (direct.names && nym.names) {
@@ -173,13 +235,16 @@ export function render(direct, nym, runUrl) {
     '### What does it cost in time?',
     '',
     'Median, with the lowest and the highest in brackets. On the direct route, encrypting the amount includes the download',
-    "of Zama's key files, 4.4 MB from Zama's storage; through Nym they come with the page, from the store's server. A tunnel",
-    'opens its connections to the node and the relayer while it is set up.',
+    "of Zama's key files, 4.6 MB from Zama's storage; through Nym they come with the page, from the store's server. A tunnel",
+    'opens its connection to the node while it is set up, and the one to the relayer right after.',
     '',
     ...table(
       ['Flow', 'Direct', 'Through Nym'],
       Object.entries(FLOWS).map(([flow, label]) => [label, duration(direct.flows[flow]), duration(nym.flows[flow])]),
     ),
+    '',
+    `Blocks that a day's list took from the second node, since the first had dropped their logs: ${range(direct.dropped)} on the`,
+    `direct route, ${range(nym.dropped)} through Nym.`,
     '',
     ...tunnels(nym),
   ];
@@ -190,12 +255,12 @@ export function render(direct, nym, runUrl) {
 function wire(...heard) {
   if (!heard.every(Boolean)) return [];
   const [direct, nym] = heard.map(withKinds);
-  const times = (names, host) => total(names.filter(({ name }) => name.toLowerCase().includes(host)));
-  const isListed = ({ name }) => Object.keys(ROUTED).some((host) => name.toLowerCase().includes(host));
+  const times = (names, host) => total(names.filter(({ name }) => name.includes(host)));
+  const isListed = ({ name }) => Object.keys(ROUTED).some((host) => name.includes(host));
   const unlisted = [...direct, ...nym].filter((one) => one.kind === 'routed' && !isListed(one));
   const hosts = [
     ...Object.entries(ROUTED),
-    ...[...new Set(unlisted.map(({ name }) => name.toLowerCase()))].map((name) => [name, 'another name of theirs']),
+    ...[...new Set(unlisted.map(({ name }) => name))].map((name) => [name, 'another name of theirs']),
   ];
   const others = (kind) =>
     [
@@ -224,11 +289,15 @@ function wire(...heard) {
   ];
 }
 
-/** How steady the tunnels were. */
-function tunnels({ tunnels: pages, programs, held }) {
-  const again = pages.filter(({ tunnels }) => tunnels > 1).length;
+/**
+ * How steady the tunnels were, once they stood. A page whose tunnel never did has failed its round, which the report
+ * tells, or the store's delegation before the rounds, which is tried again.
+ */
+function tunnels({ pages, programs, held }) {
+  const working = pages.filter(({ isReady }) => isReady);
+  const again = working.filter(({ tunnels }) => tunnels > 1).length;
   const lines = [
-    `${count(pages.length, 'page')} went through Nym: ${again === 0 ? 'one tunnel each' : `${pages.length - again} with one tunnel each; ${again} met an exit that gave no answer or gave out, and replaced it`}.`,
+    `${count(working.length, 'page')} went through Nym: ${again === 0 ? 'one tunnel each' : `${working.length - again} with one tunnel each; ${again} met an exit that gave no answer or gave out, and replaced it`}.`,
     ...(programs ?? []).map(
       ({ name, route }) =>
         `The ${name} used ${count(route.tunnels, 'tunnel')} in all: ${route.answered} requests answered, ${route.unanswered} not.`,
@@ -245,7 +314,10 @@ function tunnels({ tunnels: pages, programs, held }) {
 function failures({ wanted, rounds, failures }, route) {
   if (failures.length === 0) return [];
   const rest = rounds < wanted ? `, which left ${rounds} of ${wanted}` : ' and had to be done again';
-  return [`On ${route}, ${count(failures.length, 'round')} failed${rest}: ${failures.join('; ')}.`, ''];
+  return [
+    `On ${route}, ${count(failures.length, 'round')} failed${rest}: ${failures.join('; ')}. The times below include the steps finished until then.`,
+    '',
+  ];
 }
 
 if (import.meta.main) {

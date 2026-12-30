@@ -1,5 +1,6 @@
 using System.Net;
 using System.Numerics;
+using System.Text.Json.Nodes;
 using BTCPayServer.Plugins.Zama.Evm;
 
 namespace BTCPayServer.Plugins.Zama.Tests;
@@ -143,6 +144,32 @@ public class EvmTests
         await Assert.ThrowsAsync<RpcException>(() => Rpc(status, answer).BlockNumberAsync(CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.RequestTimeout, "", true)]
+    [InlineData(HttpStatusCode.TooManyRequests, "", true)]
+    [InlineData(HttpStatusCode.InternalServerError, "", true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "{}", true)]
+    [InlineData(HttpStatusCode.OK, "<html>Back soon</html>", true)]
+    [InlineData(HttpStatusCode.BadRequest, "", false)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, "", false)]
+    [InlineData(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"header not found"}}""", false)]
+    [InlineData(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"result":null}""", false)]
+    public async Task Tells_a_node_that_does_not_answer_now_from_one_that_does_not_have_a_block(HttpStatusCode status, string answer, bool isAway)
+    {
+        Assert.Equal(isAway, (await Assert.ThrowsAsync<RpcException>(() => Rpc(status, answer).BlockNumberAsync(CancellationToken.None))).IsAway);
+    }
+
+    [Fact]
+    public async Task Tells_a_node_out_of_reach_from_a_call_that_is_given_up()
+    {
+        static Task<long> Ask(Exception problem, CancellationToken cancellationToken) =>
+            new EvmRpcClient(new HttpClient(new FakeHttp((_, _, _) => Task.FromException<HttpResponseMessage>(problem))), new Uri("http://node.test/")).BlockNumberAsync(cancellationToken);
+        Assert.True((await Assert.ThrowsAsync<RpcException>(() => Ask(new HttpRequestException("No route to host"), CancellationToken.None))).IsAway);
+        // The client's own timeout.
+        Assert.True((await Assert.ThrowsAsync<RpcException>(() => Ask(new TaskCanceledException(), CancellationToken.None))).IsAway);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Ask(new TaskCanceledException(), new CancellationToken(canceled: true)));
+    }
+
     [Fact]
     public async Task Fails_as_a_node_does_on_logs_and_blocks_it_cannot_read()
     {
@@ -152,7 +179,7 @@ public class EvmTests
             Rpc(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"result":[{"blockNumber":"0x1","logIndex":3}]}""")
                 .GetLogsAsync(Checkout, InvoicePaid.Topic, 1, 2, CancellationToken.None));
         await Assert.ThrowsAsync<RpcException>(() =>
-            Rpc(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"result":{"timestamp":"0x7fffffffffffffff"}}""").BlockTimeAsync(1, CancellationToken.None));
+            Rpc(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"result":{"number":"0x1","timestamp":"0x7fffffffffffffff"}}""").BlockTimeAsync(1, CancellationToken.None));
         await Assert.ThrowsAsync<RpcException>(() =>
             Rpc(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"result":null}""").BlockTimeAsync(1, CancellationToken.None));
 
@@ -161,10 +188,162 @@ public class EvmTests
         Assert.Equal(-32005, error.Code);
         Assert.Equal("eth_blockNumber: limit exceeded", error.Message);
         Assert.False(error.ReceiptsDropped);
-        var pruned = await Assert.ThrowsAsync<RpcException>(() =>
-            Rpc(HttpStatusCode.OK, """{"jsonrpc":"2.0","id":1,"error":{"code":4444,"message":"pruned history unavailable"}}""")
-                .GetLogsAsync(Checkout, InvoicePaid.Topic, 1, 2, CancellationToken.None));
-        Assert.True(pruned.ReceiptsDropped);
+    }
+
+    [Theory]
+    [InlineData("\"0x6952a1c0\"", 0x6952a1c0L)]
+    // Some nodes leave it out, others get it wrong: then the block's header tells the time.
+    [InlineData("null", null)]
+    [InlineData("\"0x0\"", null)]
+    [InlineData("\"soon\"", null)]
+    [InlineData("\"0x7fffffffffffffff\"", null)]
+    [InlineData("\"0x10000000000000000\"", null)]
+    [InlineData("1767023040", null)]
+    public async Task Takes_a_blocks_time_from_its_logs_where_the_node_names_it(string named, long? seconds)
+    {
+        var log = $$"""{"address":"{{Checkout}}","blockNumber":"0x64","blockTimestamp":{{named}},"logIndex":"0x3"}""";
+        var logs = await Rpc(HttpStatusCode.OK, $$"""{"jsonrpc":"2.0","id":1,"result":[{{log}}]}""").GetLogsAsync(Checkout, InvoicePaid.Topic, 100, 100, CancellationToken.None);
+        Assert.Equal(seconds, Assert.Single(logs).BlockTime?.ToUnixTimeSeconds());
+        // It goes with the payment.
+        Assert.Equal(logs[0].BlockTime, InvoicePaid.TryDecode(VectorLog() with { BlockTime = logs[0].BlockTime }, Checkout)!.BlockTime);
+    }
+
+    [Theory]
+    [InlineData("""{"code":4444,"message":"pruned history unavailable"}""")]
+    [InlineData("""{"code":-32000,"message":"failed to get logs for block #149958892 (0x648eb8..b2a45f)"}""")]
+    public async Task Knows_when_a_node_has_dropped_the_receipts(string answer)
+    {
+        var error = await Assert.ThrowsAsync<RpcException>(() => Rpc(HttpStatusCode.OK, $$"""{"jsonrpc":"2.0","id":1,"error":{{answer}}}""")
+            .GetLogsAsync(Checkout, InvoicePaid.Topic, 1, 2, CancellationToken.None));
+        Assert.True(error.ReceiptsDropped);
+    }
+
+    [Theory]
+    [InlineData("""{"jsonrpc":"2.0","id":1,"result":null}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":1,"error":{"code":4444,"message":"pruned history unavailable"}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"header not found"}}""")]
+    public async Task Knows_when_a_node_does_not_have_a_block(string answer)
+    {
+        var rpc = Rpc(HttpStatusCode.OK, answer);
+        Assert.Null(await rpc.TryBlockTimeAsync(1, CancellationToken.None));
+        await Assert.ThrowsAsync<RpcException>(() => rpc.BlockTimeAsync(1, CancellationToken.None));
+        // One that cannot be asked now may have it.
+        await Assert.ThrowsAsync<RpcException>(() => Rpc(HttpStatusCode.ServiceUnavailable, "{}").TryBlockTimeAsync(1, CancellationToken.None));
+    }
+
+    [Fact]
+    public void Tells_by_the_filter_in_a_header_whether_the_block_may_hold_a_log()
+    {
+        Assert.True(EvmFormat.MayLog(Filter.Paid, "0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE"));
+        Assert.True(EvmFormat.MayLog(Filter.Paid, InvoicePaid.Topic));
+        Assert.False(EvmFormat.MayLog(Filter.Paid, "0xbd875fbc6048461f703691793049da082cef9e78"));
+        // Each of the three bits counts.
+        foreach (var two in new[] { Filter.Of(1384, 281), Filter.Of(1384, 574), Filter.Of(281, 574), Filter.Empty })
+            Assert.False(EvmFormat.MayLog(two, Checkout));
+        // Without a filter that can be read, nothing is ruled out.
+        foreach (var none in new[] { null, "", "0x", Filter.Empty[..^2], Filter.Empty + "00", Filter.Empty[..^1] + "g" })
+            Assert.True(EvmFormat.MayLog(none, Checkout));
+    }
+
+    static string Header(string number, string filter, int transactions = 1) =>
+        $$"""{"number":"{{number}}","timestamp":"0x6952a1c0","logsBloom":"{{filter}}","transactions":[{{string.Join(',', Enumerable.Repeat("\"0x01\"", transactions))}}]}""";
+
+    static EvmRpcClient RpcOf(FakeHttp node) => new(new HttpClient(node), new Uri("http://node.test/"), new Uri("http://blocks.test/"));
+
+    [Fact]
+    public async Task Finds_the_logs_by_the_headers_and_the_receipts_of_the_blocks_that_may_hold_one()
+    {
+        const string other = "0xbd875fbc6048461f703691793049da082cef9e78";
+        static string Log(string address, string topic, string index) =>
+            $$"""{"address":"{{address}}","topics":["{{topic}}"],"data":"0x","blockNumber":"0x64","transactionHash":"{{Tx}}","logIndex":"{{index}}"}""";
+        var node = FakeHttp.Node((method, parameters) => (method, parameters[0]!.GetValue<string>()) switch
+        {
+            // Of four blocks the first two have the contract's bits or the event's alone, and the last has both by chance.
+            ("eth_getBlockByNumber", "0x62") => Header("0x62", Filter.Of(1384, 281, 574)),
+            ("eth_getBlockByNumber", "0x63") => Header("0x63", Filter.Of(1534, 68, 243)),
+            ("eth_getBlockByNumber", "0x64") => Header("0x64", Filter.Paid, 3),
+            ("eth_getBlockByNumber", "0x65") => Header("0x65", Filter.Paid),
+            ("eth_getBlockReceipts", "0x64") => $$"""
+                [{"logs":[{{Log(other, InvoicePaid.Topic, "0x0")}},{{Log("0x64893fc6404B9ca5c9878b9D23eB9eAbAD4AaDAE", InvoicePaid.Topic, "0x1")}}]},{"logs":[]},
+                 {"logs":[{{Log(Checkout, Ref, "0x2")}},{{Log(Checkout, InvoicePaid.Topic, "0x3")}}]}]
+                """,
+            ("eth_getBlockReceipts", "0x65") => """[{"logs":[]}]""",
+            _ => "null",
+        });
+        var logs = await RpcOf(node).GetLogsByHeadersAsync(Checkout, InvoicePaid.Topic, 98, 101, CancellationToken.None);
+        Assert.Equal(new long[] { 1, 3 }, logs.Select(log => log.LogIndex));
+        Assert.All(logs, log => Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(0x6952a1c0), log.BlockTime));
+        // All the headers in one request, and then two blocks' receipts.
+        Assert.Equal(3, node.Requests.Count);
+        Assert.Equal(new[] { "0x62", "0x63", "0x64", "0x65" }, JsonNode.Parse(node.Requests[0].Body)!.AsArray().Select(call => call!["params"]![0]!.GetValue<string>()));
+        Assert.All(node.Requests, asked => Assert.Equal("blocks.test", asked.Request.RequestUri!.Host));
+
+        // One header alone is asked for as one call, not as a list; a block that the node does not have is no empty one.
+        Assert.Empty(await RpcOf(node).GetLogsByHeadersAsync(Checkout, InvoicePaid.Topic, 98, 98, CancellationToken.None));
+        Assert.IsType<JsonObject>(JsonNode.Parse(node.Requests[^1].Body));
+        await Assert.ThrowsAsync<RpcException>(() => RpcOf(node).GetLogsByHeadersAsync(Checkout, InvoicePaid.Topic, 101, 102, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Asks_for_a_hundred_headers_at_a_time()
+    {
+        var node = FakeHttp.Node((_, parameters) => Header(parameters[0]!.GetValue<string>(), Filter.Empty));
+        Assert.Empty(await RpcOf(node).GetLogsByHeadersAsync(Checkout, InvoicePaid.Topic, 1, 250, CancellationToken.None));
+        var asked = node.Requests.Select(request => JsonNode.Parse(request.Body)!.AsArray().Select(call => (long)EvmFormat.ParseQuantity(call!["params"]![0]!.GetValue<string>())).ToList()).ToList();
+        Assert.Equal(new[] { 100, 100, 50 }, asked.Select(list => list.Count));
+        Assert.Equal(Enumerable.Range(1, 250).Select(number => (long)number), asked.SelectMany(list => list));
+    }
+
+    [Fact]
+    public async Task Takes_a_block_without_transactions_for_empty()
+    {
+        // This node names no filter, so the block may hold any log, and its receipts are asked for.
+        var node = FakeHttp.Node((method, parameters) =>
+            method == "eth_getBlockByNumber" ? $$"""{"number":"{{parameters[0]}}","timestamp":"0x1","transactions":[]}""" : "[]");
+        Assert.Empty(await RpcOf(node).GetLogsByHeadersAsync(Checkout, InvoicePaid.Topic, 1, 1, CancellationToken.None));
+        Assert.Equal(2, node.Requests.Count);
+    }
+
+    const string Whole = """{"number":"#","timestamp":"0x1","transactions":["0x01"]}""";
+    const string Receipt = """[{"logs":[]}]""";
+
+    [Theory]
+    [InlineData(Whole, "null", "does not have all receipts of block 1.")]
+    [InlineData(Whole, "[]", "does not have all receipts of block 1.")]
+    [InlineData(Whole, """[{"logs":[]},{"logs":[]}]""", "does not have all receipts of block 1.")]
+    [InlineData("""{"number":"#","timestamp":"0x1"}""", Receipt, "does not have all receipts of block 1.")]
+    [InlineData(Whole, "[1]", "no list")]
+    [InlineData(Whole, """[{"logs":7}]""", "no list")]
+    [InlineData("""{"number":"#","timestamp":"0x1","logsBloom":7,"transactions":["0x01"]}""", Receipt, "not text")]
+    [InlineData("""{"number":"#","transactions":["0x01"]}""", Receipt, "nothing")]
+    [InlineData("""{"timestamp":"0x1","transactions":["0x01"]}""", Receipt, "nothing")]
+    [InlineData("""{"number":"0x7","timestamp":"0x1","transactions":["0x01"]}""", Receipt, "gave block 7 for block 1.")]
+    [InlineData("7", Receipt, "does not have block 1.")]
+    [InlineData("null", Receipt, "does not have block 1.")]
+    public async Task Fails_as_a_node_does_on_a_block_that_is_not_whole(string header, string receipts, string problem)
+    {
+        var node = FakeHttp.Node((method, parameters) => method == "eth_getBlockByNumber" ? header.Replace("#", parameters[0]!.GetValue<string>()) : receipts);
+        foreach (var to in new[] { 1, 2 })
+            Assert.Contains(problem, (await Assert.ThrowsAsync<RpcException>(() => RpcOf(node).GetLogsByHeadersAsync(Checkout, InvoicePaid.Topic, 1, to, CancellationToken.None))).Message);
+    }
+
+    [Fact]
+    public async Task Takes_no_block_for_another()
+    {
+        var rpc = RpcOf(FakeHttp.Node((_, _) => Header("0x2", Filter.Empty)));
+        Assert.Equal(0x6952a1c0, (await rpc.BlockTimeAsync(2, CancellationToken.None)).ToUnixTimeSeconds());
+        await Assert.ThrowsAsync<RpcException>(() => rpc.TryBlockTimeAsync(1, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("""{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"batch length does not support more than 100"}}""", "batch length")]
+    [InlineData("""{"jsonrpc":"2.0","id":1,"result":{"timestamp":"0x1"}}""", "2 calls with one result")]
+    [InlineData("""[{"jsonrpc":"2.0","id":1,"result":{"timestamp":"0x1","logsBloom":"0x"}}]""", "no answer")]
+    [InlineData("""[7,{"id":"1","result":{}},{"result":{}}]""", "no answer")]
+    public async Task Fails_as_a_node_does_when_a_list_is_refused_or_an_answer_is_missing(string answer, string problem)
+    {
+        var error = await Assert.ThrowsAsync<RpcException>(() => Rpc(HttpStatusCode.OK, answer).GetLogsByHeadersAsync(Checkout, InvoicePaid.Topic, 1, 2, CancellationToken.None));
+        Assert.Contains(problem, error.Message);
     }
 
     [Fact]
@@ -172,7 +351,7 @@ public class EvmTests
     {
         const string refusal = """{"error":"upstream_failed","message":"The node could not be asked: no tunnel through Nym's mixnet stands."}""";
         async Task<string> Message(bool viaHelper) => (await Assert.ThrowsAsync<RpcException>(() =>
-            new EvmRpcClient(new HttpClient(new FakeHttp((_, _) => FakeHttp.Json(HttpStatusCode.BadGateway, refusal))), new Uri("http://node.test/"), viaHelper)
+            new EvmRpcClient(new HttpClient(new FakeHttp((_, _) => FakeHttp.Json(HttpStatusCode.BadGateway, refusal))), new Uri("http://node.test/"), viaHelper: viaHelper)
                 .BlockNumberAsync(CancellationToken.None))).Message;
         Assert.Equal("eth_blockNumber: the helper answered HTTP 502: The node could not be asked: no tunnel through Nym's mixnet stands.", await Message(viaHelper: true));
         Assert.Equal("eth_blockNumber: the node answered HTTP 502.", await Message(viaHelper: false));

@@ -3,8 +3,9 @@ name: Build and test
 # The ConfidentialCheckout contract on Zama's mock, the decryption helper, the web pages, the checks of the video
 # recorder and of the routing measurement, and the BTCPay Server plugin. The plugin's host test runs BTCPay Server
 # inside the runner against a PostgreSQL service container, a fake BNB Smart Chain node and a fake helper. The pack job
-# builds the plugin's .btcpay package and keeps it as an artifact. Nothing here touches a real chain or holds a key;
-# the demo video and the routing report, which do, have their own workflows (video.yml and routing.yml).
+# builds the plugin's .btcpay package and keeps it as an artifact. Nothing here pays on a real chain or holds a key to
+# funds; only the helper's container, started on the route through Nym, asks the testnet's node and Zama's relayer a small
+# question. The demo videos and the routing report, which do pay, have their own workflows (video.yml and routing.yml).
 
 on:
   push:
@@ -53,6 +54,25 @@ jobs:
       - name: Container image
         if: matrix.project == 'helper'
         run: docker build --tag zama-btcpay-helper .
+      - name: The container starts on each route, answers, and stops when told
+        if: matrix.project == 'helper'
+        run: |
+          for route in direct nym; do
+            docker run --detach --name "$route" --publish 127.0.0.1:8790:8790 --env HELPER_ROUTE="$route" \
+              --env HELPER_DELEGATE_KEY="0x$(openssl rand -hex 32)" --env HELPER_TOKEN="$(openssl rand -hex 24)" \
+              zama-btcpay-helper
+            curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8790/health
+            # A tunnel gets a minute. An exit of the mixnet that gives no answer is not the image's fault.
+            if [ "$route" = nym ]; then
+              for i in $(seq 1 30); do
+                if docker logs nym 2>&1 | grep 'a tunnel stands'; then break; fi
+                sleep 2
+              done
+            fi
+            docker stop -t 8 "$route"
+            docker logs "$route"
+            test "$(docker inspect --format '{{.State.ExitCode}}' "$route")" = 0
+          done
 
   # The checks of the video recorder and of the routing measurement; video.yml and routing.yml run them, on demand.
   recorder:

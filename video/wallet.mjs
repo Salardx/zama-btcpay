@@ -63,7 +63,9 @@ class WalletError extends Error {
  *   keys: account name -> private key, e.g. { customer: ..., store: ... }
  */
 export function createTestWallet({ rpcUrl, keys, log }) {
-  const transport = http(rpcUrl, { retryCount: 3, timeout: 30_000 });
+  // The wallet node (../helper) answers within two minutes: it may have to replace its tunnel first.
+  const isWalletNode = new URL(rpcUrl).hostname === '127.0.0.1';
+  const transport = http(rpcUrl, { retryCount: 3, timeout: isWalletNode ? 130_000 : 30_000 });
   // Two blocks a second: a wallet that asked every few seconds would make a payment look slower than it is.
   const publicClient = createPublicClient({ chain: bscTestnet, transport, pollingInterval: 500 });
   const walletClient = createWalletClient({ chain: bscTestnet, transport });
@@ -117,7 +119,7 @@ export function createTestWallet({ rpcUrl, keys, log }) {
       // A busy node has no room for one more transaction for a moment, and says so.
       const hash = await patiently('sending', /txpool is full/i, () => walletClient.sendTransaction(request));
       nextNonce.set(from.address, nonce + 1n);
-      const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000 });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: isWalletNode ? 400_000 : 180_000 });
       log(`tx ${hash} from ${from.address} to ${tx.to}: ${receipt.status}, block ${receipt.blockNumber}`);
       return hash;
     };

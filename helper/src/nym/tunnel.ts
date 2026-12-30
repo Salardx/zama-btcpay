@@ -129,12 +129,15 @@ export function serveTunnel(
       through({ url, method: 'GET', headers: {}, body: undefined }, limits.callMs).catch(() => undefined);
     // The first encryption or decryption then finds the relayer's connection open.
     if (relayerUrl !== undefined) await get(`${relayerUrl}/v2/keyurl`);
-    for (let tries = 0; tries < 3; tries++) {
+    // The echo service may be busy or refuse this exit: it is asked until it answers, ever less often.
+    for (let pause = limits.quietMs / 5; ; pause *= 2) {
       const echo = await get(ECHO);
       const address = echo && /"ip":"([0-9a-f.:]+)"/i.exec(new TextDecoder().decode(echo.body))?.[1];
-      if (!address) continue;
-      tell({ kind: 'exit', address });
-      break;
+      if (address) {
+        tell({ kind: 'exit', address });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, pause));
     }
   }
 

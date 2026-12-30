@@ -26,6 +26,11 @@ public sealed record ZamaSettings
     public required long ChainId { get; init; }
     public required string NetworkName { get; init; }
     public required Uri RpcUri { get; init; }
+    /// <summary>
+    /// Asked for the blocks whose logs that node has dropped: one that keeps every block, or the same one when the
+    /// server's owner named it.
+    /// </summary>
+    public required Uri BlocksRpcUri { get; init; }
     /// <summary>The ConfidentialCheckout contract, lowercase.</summary>
     public required string Checkout { get; init; }
     /// <summary>The ERC-7984 token taken, lowercase: Zama's confidential USDC.</summary>
@@ -63,6 +68,8 @@ public sealed record ZamaSettings
         ChainId = 97,
         NetworkName = "BNB Smart Chain testnet",
         RpcUri = new Uri("https://bsc-testnet-rpc.publicnode.com"),
+        // It refuses eth_getLogs.
+        BlocksRpcUri = new Uri("https://bsc-testnet.bnbchain.org"),
         Checkout = "0x64893fc6404b9ca5c9878b9d23eb9eabad4aadae",
         Token = "0xbd875fbc6048461f703691793049da082cef9e78",
         TokenDecimals = 6,
@@ -89,7 +96,7 @@ public sealed record ZamaSettings
         if (Setting("ZAMA_JSONRPC_URI") is { } rpc)
         {
             if (Uri.TryCreate(rpc, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
-                settings = settings with { RpcUri = uri };
+                settings = settings with { RpcUri = uri, BlocksRpcUri = uri };
             else
                 problems.Add("ZAMA_JSONRPC_URI is not an http(s) URL.");
         }
@@ -118,7 +125,12 @@ public sealed record ZamaSettings
         // Whatever is not plainly "direct" keeps this server from asking anyone directly, a misspelt "nym" included.
         if (Setting("ZAMA_ROUTE") is { } route && route != "direct")
         {
-            settings = settings with { ThroughNym = true, RpcUri = new Uri(settings.HelperUri!, "v1/rpc") };
+            settings = settings with
+            {
+                ThroughNym = true,
+                RpcUri = new Uri(settings.HelperUri!, "v1/rpc"),
+                BlocksRpcUri = new Uri(settings.HelperUri!, "v1/rpc/blocks"),
+            };
             if (route != "nym")
                 problems.Add("ZAMA_ROUTE must be direct or nym.");
             if (Setting("ZAMA_JSONRPC_URI") is not null)

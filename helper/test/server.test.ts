@@ -13,6 +13,7 @@ const DELEGATE = '0x1111111111111111111111111111111111111111';
 const MERCHANT = '0x8eb07abf793505f38adba6302e021aacd4815dbd';
 const TOKEN_CONTRACT = '0xbd875fbc6048461f703691793049da082cef9e78';
 const NODE = 'https://node.example/key-in-the-path';
+const BLOCKS_NODE = 'https://blocks.example/';
 const HANDLE_A = `0x${'aa'.repeat(32)}` as const;
 const HANDLE_B = `0x${'BB'.repeat(32)}` as const;
 
@@ -37,13 +38,14 @@ class FakeDecryptor implements Decryptor {
 class FakeRoute implements Route {
   name: 'direct' | 'nym' = 'nym';
   readonly requests: { url: string; method: string; type: string | null; body: string }[] = [];
-  answer: () => Response = () => new Response('{"jsonrpc":"2.0","id":1,"result":"0x61"}');
+  answer: (caller: AbortSignal) => Response | Promise<Response> = () =>
+    new Response('{"jsonrpc":"2.0","id":1,"result":"0x61"}');
 
   readonly fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
-    const { url, method, headers } = request;
+    const { url, method, headers, signal } = request;
     this.requests.push({ url, method, type: headers.get('content-type'), body: await request.text() });
-    return this.answer();
+    return this.answer(signal);
   };
 
   status(): RouteStatus {
@@ -72,7 +74,8 @@ void describe('helper HTTP API', () => {
   const route = new FakeRoute();
   const logLines: string[] = [];
   const log = (line: string) => logLines.push(line);
-  const server = createHelperServer({ decryptor, route, nodeUrl: NODE, token: TOKEN, log });
+  const config = { rpcUrl: NODE, blocksUrl: BLOCKS_NODE, token: TOKEN };
+  const server = createHelperServer({ decryptor, route, config, log });
   let base = '';
 
   before(async () => {
@@ -107,9 +110,9 @@ void describe('helper HTTP API', () => {
     assert.deepEqual(await response.json(), { delegate: DELEGATE, chainId: 97, route: route.status() });
   });
 
-  async function rpc(body: unknown, headers: Record<string, string> = auth) {
+  async function rpc(body: unknown, headers: Record<string, string> = auth, path = '/v1/rpc') {
     const init = { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) };
-    const response = await fetch(`${base}/v1/rpc`, init);
+    const response = await fetch(`${base}${path}`, init);
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   }
 
@@ -124,6 +127,13 @@ void describe('helper HTTP API', () => {
       type: 'application/json',
       body: JSON.stringify(read),
     });
+  });
+
+  void it('asks the node that has every block when the plugin says so', async () => {
+    const read = { jsonrpc: '2.0', id: 8, method: 'eth_getBlockReceipts', params: ['0x1234'] };
+    assert.equal((await rpc(read, auth, '/v1/rpc/blocks')).status, 200);
+    const { url, body } = route.requests.at(-1) ?? {};
+    assert.deepEqual([url, body], [BLOCKS_NODE, JSON.stringify(read)]);
   });
 
   void it('sends the node what it has checked, not the text it was given', async () => {
@@ -157,6 +167,25 @@ void describe('helper HTTP API', () => {
       status: 502,
       body: { error: 'upstream_failed', message: 'No answer through Nym: no tunnel stands' },
     });
+  });
+
+  void it('lets go of a question whose caller has left', { timeout: 10_000 }, async () => {
+    const left = Promise.withResolvers<undefined>();
+    route.answer = (caller) =>
+      new Promise((_, reject) => {
+        caller.addEventListener('abort', () => {
+          reject(new Error('nobody waits for it any more'));
+          left.resolve(undefined);
+        });
+      });
+    const signal = AbortSignal.timeout(100);
+    const body = JSON.stringify({ method: 'eth_chainId' });
+    await assert.rejects(fetch(`${base}/v1/rpc`, { method: 'POST', headers: auth, body, signal }), {
+      name: 'TimeoutError',
+    });
+    await left.promise;
+    route.answer = new FakeRoute().answer;
+    assert.equal((await rpc({ method: 'eth_chainId' })).status, 200);
   });
 
   void it('serves a caller that asks for Nym only while that is its route', async () => {

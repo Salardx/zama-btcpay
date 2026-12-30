@@ -26,9 +26,10 @@ export const DEMO_MERCHANT: Address = '0x8EB07ABf793505F38Adba6302E021AACd4815dB
 
 /** Blocks per eth_getLogs request (0.45 s blocks: 75 minutes): the most that node answers. */
 export const LOG_CHUNK = 10_000n;
-/** Asked for the few blocks whose logs that node has dropped: it is a pool, and some of it keeps recent hours only. */
-export const OLD_LOGS_RPC_URL = 'https://bsc-testnet.drpc.org';
-/** The most blocks that this one answers. */
-export const OLD_LOG_CHUNK = 100n;
+/**
+ * Asked for the blocks with payments whose receipts that node has dropped: it keeps only those of the last hour or two.
+ * BNB Chain's own nodes refuse eth_getLogs, but have every block and receipt.
+ */
+export const BLOCKS_RPC_URL = 'https://bsc-testnet.bnbchain.org';
 /** About a day of blocks: the merchant page reads back this many per day chosen. */
 export const BLOCKS_PER_DAY = 192_000n;

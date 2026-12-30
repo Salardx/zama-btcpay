@@ -3,13 +3,20 @@ import type { WebRelayerOptions } from '@zama-fhe/sdk/web';
 /** How this page reaches the chain's node and Zama's relayer. */
 export interface PageRoute {
   readonly name: 'direct' | 'nym';
-  /** How long viem waits for the chain's node, and how often it asks again. */
-  readonly patience: { readonly timeout?: number; readonly retryCount?: number };
+  /**
+   * How viem asks the chain's node: how long it waits, how often it asks again, and how many calls of one moment share a
+   * request, where they do.
+   */
+  readonly transport: {
+    readonly timeout?: number;
+    readonly retryCount?: number;
+    readonly batch?: { readonly batchSize: number };
+  };
   /** What Zama's SDK is given to encrypt on this route. */
   readonly encryption: () => Promise<WebRelayerOptions>;
 }
 
-let route: PageRoute = { name: 'direct', patience: {}, encryption: () => Promise.resolve({}) };
+let route: PageRoute = { name: 'direct', transport: {}, encryption: () => Promise.resolve({}) };
 let isInUse = false;
 
 /** The page's route, which is settled from here on. */

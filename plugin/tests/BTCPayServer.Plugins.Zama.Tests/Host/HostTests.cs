@@ -27,9 +27,10 @@ namespace BTCPayServer.Plugins.Zama.Tests.Host;
 /// Runs BTCPay Server in-process with the plugin, a fresh PostgreSQL database, a fake BNB Smart Chain testnet node and a
 /// fake decryption helper, and takes cUSDC invoices from creation to settlement: the store's address and its
 /// delegation, the invoice's reference and pay link, the checkout, payments found in InvoicePaid logs and decrypted by
-/// the helper, what must not count, a payment made after its invoice stopped being watched, a payment that waits for its
-/// decryption across a restart, and the plugin's pages as an administrator and a customer see them. Once on the direct
-/// route, and once with everything by way of a helper that goes through Nym's mixnet.
+/// the helper, what must not count, a payment made after its invoice stopped being watched, payments that a stop or a
+/// refused write left half recorded, a payment that waits for its decryption across a restart, and the plugin's pages as
+/// an administrator and a customer see them. Once on the direct route, and once with everything by way of a helper that
+/// goes through Nym's mixnet.
 /// Needs <c>ZAMA_TEST_POSTGRES</c> (a connection string whose user may create databases); without it the test is skipped.
 /// </summary>
 public class HostTests
@@ -62,12 +63,7 @@ public class HostTests
 
         var database = "zama_host_" + Guid.NewGuid().ToString("N");
         var builder = new NpgsqlConnectionStringBuilder(connectionString);
-        await using (var admin = new NpgsqlConnection(builder.ConnectionString))
-        {
-            await admin.OpenAsync();
-            await using var create = new NpgsqlCommand($"CREATE DATABASE {database}", admin);
-            await create.ExecuteNonQueryAsync();
-        }
+        await Execute(builder.ConnectionString, $"CREATE DATABASE {database}");
         builder.Database = database;
 
         var data = Path.Combine(AppContext.BaseDirectory, "host-data", Guid.NewGuid().ToString("N"));
@@ -99,7 +95,7 @@ public class HostTests
             .Build();
 
         var host = BuildHost();
-        string email, password, secondInvoiceId;
+        string email, password, secondInvoiceId, thirdInvoiceId;
         try
         {
             await host.StartWithTasksAsync().WaitAsync(TimeSpan.FromMinutes(3));
@@ -114,6 +110,16 @@ public class HostTests
             (email, password) = await CreateAdmin(host);
             var api = new BTCPayServerClient(new Uri(address), email, password);
             var store = await api.CreateStore(new CreateStoreRequest { Name = "Zama host test" });
+
+            // An invoice of so many cUSDC, and a payment of all of it.
+            async Task<(string Id, Payment Payment)> Invoice(decimal amount)
+            {
+                var made = await api.CreateInvoice(store.Id, new CreateInvoiceRequest { Amount = amount, Currency = "CUSDC" });
+                var itsReference = Assert.Single(await api.GetInvoicePaymentMethods(made.Id)).AdditionalData?["invoiceRef"]?.Value<string>() ?? "";
+                var handle = FakeBscNode.Hash($"amount of invoice {made.Id}");
+                helper.SetAmount(handle, (ulong)(amount * 1_000_000));
+                return (made.Id, new Payment(itsReference, Merchant, Payer, testnet.Token, handle));
+            }
 
             // The store's address must be an address, with a correct checksum if it is in mixed case; it is kept checksummed.
             foreach (var invalid in new[] { "not-an-address", "0x5aaeb6053F3E94C9b9A09f33669435E7Ef1BeAed" })
@@ -176,6 +182,7 @@ public class HostTests
             helper.SetAmount(zeroHandle, 0);
             foreach (var decoy in decoys)
                 helper.SetAmount(decoy, 100_000_000);
+            var timeReads = node.Calls("eth_getBlockByNumber");
             var block = node.AddBlock(
                 new Payment(reference, Undelegated, Payer, testnet.Token, decoys[0]),
                 new Payment(reference, Merchant, Payer, OtherToken, decoys[1]),
@@ -190,6 +197,8 @@ public class HostTests
                 paid.Payments.Select(payment => payment.Id).Order());
             Assert.Equal(new[] { 5m, 7.5m }, paid.Payments.Select(payment => payment.Value).Order());
             Assert.All(paid.Payments, payment => Assert.Equal(InvoicePaymentMethodDataModel.Payment.PaymentStatus.Settled, payment.Status));
+            // The logs name their block's time, so nobody asks for its header.
+            Assert.Equal(timeReads, node.Calls("eth_getBlockByNumber"));
 
             // The helper was asked for the store's own amounts in cUSDC, with the server's secret, and never for the payments
             // that went elsewhere, in another token or to no invoice.
@@ -205,33 +214,61 @@ public class HostTests
             Assert.Equal(0, helper.Refused);
 
             // A payment in a block made after its invoice stopped being watched does not count, and its amount is never
-            // decrypted.
-            var late = await api.CreateInvoice(store.Id, new CreateInvoiceRequest { Amount = 2m, Currency = "CUSDC" });
-            var lateReference = Assert.Single(await api.GetInvoicePaymentMethods(late.Id)).AdditionalData?["invoiceRef"]?.Value<string>() ?? "";
-            var lateHandle = FakeBscNode.Hash("amount 8");
-            helper.SetAmount(lateHandle, 2_000_000);
-            var timeReads = node.Calls("eth_getBlockByNumber");
-            node.AddBlockAt(late.MonitoringExpiration.AddMinutes(1), new Payment(lateReference, Merchant, Payer, testnet.Token, lateHandle));
+            // decrypted. From here on the logs name no time, as those of older nodes do not.
+            node.NamesTimes = false;
+            var (lateId, latePayment) = await Invoice(2m);
+            node.AddBlockAt((await api.GetInvoice(lateId)).MonitoringExpiration.AddMinutes(1), latePayment);
             var lateBlock = node.Head - testnet.Confirmations;
             await Eventually(() => Task.FromResult(status.Current?.ScannedThrough >= lateBlock), "the listener did not read the late payment's block");
             // Its block's time was read, so the payment was matched to the invoice, and then dropped.
             Assert.True(node.Calls("eth_getBlockByNumber") > timeReads, "the late payment was never matched to its invoice");
-            Assert.Empty(Assert.Single(await api.GetInvoicePaymentMethods(late.Id)).Payments);
-            Assert.Equal(InvoiceStatus.New, (await api.GetInvoice(late.Id)).Status);
-            Assert.DoesNotContain(lateHandle, helper.Requests.SelectMany(request => request.Handles), StringComparer.OrdinalIgnoreCase);
+            Assert.Empty(Assert.Single(await api.GetInvoicePaymentMethods(lateId)).Payments);
+            Assert.Equal(InvoiceStatus.New, (await api.GetInvoice(lateId)).Status);
+            Assert.DoesNotContain(latePayment.Handle, helper.Requests.SelectMany(request => request.Handles), StringComparer.OrdinalIgnoreCase);
             Assert.Equal(0, status.Current?.WaitingForDecryption);
 
+            // At its start the listener asks for the open invoices and for those made since it last read the chain. The first
+            // invoice is settled, the late one is open.
+            var payments = host.Services.GetRequiredService<IZamaPayments>();
+            async Task<int> Offered(DateTimeOffset since) => (await payments.InvoicesAsync(since, CancellationToken.None)).DistinctBy(invoice => invoice.MonitoringExpiration).Count();
+            Assert.Equal((2, 1), (await Offered(DateTimeOffset.UtcNow.AddHours(-1)), await Offered(DateTimeOffset.UtcNow.AddHours(1))));
+            // One that BTCPay Server cannot read is left out, and the listener starts with the others.
+            await Execute(builder.ConnectionString, $"UPDATE \"Invoices\" SET \"Blob2\" = jsonb_build_object('prompts', 3, 'kept', \"Blob2\") WHERE \"Id\" = '{invoice.Id}'");
+            Assert.Equal(1, await Offered(DateTimeOffset.UtcNow.AddHours(-1)));
+            await Execute(builder.ConnectionString, $"UPDATE \"Invoices\" SET \"Blob2\" = \"Blob2\"->'kept' WHERE \"Id\" = '{invoice.Id}'");
+            Assert.Equal(2, await Offered(DateTimeOffset.UtcNow.AddHours(-1)));
+
+            // A server that stopped right after it stored a payment: BTCPay Server has not looked at the invoice. It does when
+            // the listener finds the payment in the chain's logs again, and the payment is there once.
+            var (storedId, storedPayment) = await Invoice(4m);
+            // It looks at a new invoice once by itself: let that be over.
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            await Store(host, storedId, node.NextTransaction, storedPayment, 4m);
+            Assert.Equal(InvoiceStatus.New, (await api.GetInvoice(storedId)).Status);
+            node.AddBlock(storedPayment);
+            await Eventually(async () => (await api.GetInvoice(storedId)).Status == InvoiceStatus.Settled, "a payment found again did not settle its invoice");
+            Assert.Single(Assert.Single(await api.GetInvoicePaymentMethods(storedId)).Payments);
+            Assert.DoesNotContain(storedPayment.Handle, helper.Requests.SelectMany(request => request.Handles), StringComparer.OrdinalIgnoreCase);
+
+            // A payment that the database does not take waits, and is recorded once it does.
+            var (untakenId, untakenPayment) = await Invoice(6m);
+            await Execute(builder.ConnectionString, "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$",
+                "CREATE TRIGGER refuse BEFORE INSERT ON \"Payments\" FOR EACH ROW EXECUTE FUNCTION refuse()");
+            node.AddBlock(untakenPayment);
+            await Eventually(() => Task.FromResult(status.Current is { WaitingForDecryption: 1, Problem: "BTCPay Server did not store the payment; it is tried again." }),
+                "the payment that the database refused does not wait");
+            Assert.Equal(InvoiceStatus.New, (await api.GetInvoice(untakenId)).Status);
+            await Execute(builder.ConnectionString, "DROP TRIGGER refuse ON \"Payments\"");
+            await Eventually(async () => (await api.GetInvoice(untakenId)).Status == InvoiceStatus.Settled, "the payment that the database refused was not recorded later");
+            await Eventually(() => Task.FromResult(status.Current is { WaitingForDecryption: 0 }), "the payment recorded in the end still waits");
+
             // A second invoice, paid while the helper cannot decrypt: the payment waits in BTCPay Server's settings table.
-            var second = await api.CreateInvoice(store.Id, new CreateInvoiceRequest { Amount = 3m, Currency = "CUSDC" });
-            secondInvoiceId = second.Id;
-            var secondReference = Assert.Single(await api.GetInvoicePaymentMethods(second.Id)).AdditionalData?["invoiceRef"]?.Value<string>() ?? "";
-            Assert.NotEqual(reference, secondReference);
-            var secondHandle = FakeBscNode.Hash("amount 7");
-            helper.SetAmount(secondHandle, 3_000_000);
+            (secondInvoiceId, var secondPayment) = await Invoice(3m);
+            Assert.NotEqual(reference, secondPayment.Reference);
             helper.Busy = true;
-            node.AddBlock(new Payment(secondReference, Merchant, Payer, testnet.Token, secondHandle));
+            node.AddBlock(secondPayment);
             await Eventually(() => Task.FromResult(status.Current is { WaitingForDecryption: 1 }), "the second payment is not waiting for its decryption");
-            Assert.Equal(InvoiceStatus.New, (await api.GetInvoice(second.Id)).Status);
+            Assert.Equal(InvoiceStatus.New, (await api.GetInvoice(secondInvoiceId)).Status);
 
             // The pages as an administrator sees them, signed in through the login form.
             using (var browser = await SignIn(address, email, password))
@@ -269,6 +306,13 @@ public class HostTests
             using (var missing = await customer.GetAsync($"/{ZamaSettings.PagesPath}/index.html"))
                 Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
 
+            // A third payment waits too, and is stored just before the server stops.
+            (thirdInvoiceId, var thirdPayment) = await Invoice(1.5m);
+            var (thirdTransaction, _) = node.AddBlock(thirdPayment)[0];
+            await Eventually(() => Task.FromResult(status.Current is { WaitingForDecryption: 2 }), "the third payment is not waiting for its decryption");
+            await Store(host, thirdInvoiceId, thirdTransaction, thirdPayment, 1.5m);
+            Assert.Equal(InvoiceStatus.New, (await api.GetInvoice(thirdInvoiceId)).Status);
+
             await host.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
         }
         finally
@@ -276,7 +320,7 @@ public class HostTests
             host.Dispose();
         }
 
-        // After a restart the waiting payment is decrypted, now that the helper can, and settles its invoice.
+        // After a restart the waiting payments are decrypted, now that the helper can, and settle their invoices.
         helper.Busy = false;
         host = BuildHost();
         try
@@ -287,6 +331,9 @@ public class HostTests
                 "the payment that waited for its decryption did not settle its invoice after the restart");
             var payment = Assert.Single(Assert.Single(await api.GetInvoicePaymentMethods(secondInvoiceId)).Payments);
             Assert.Equal(3m, payment.Value);
+            await Eventually(async () => (await api.GetInvoice(thirdInvoiceId)).Status == InvoiceStatus.Settled,
+                "the payment stored just before the restart did not settle its invoice");
+            Assert.Single(Assert.Single(await api.GetInvoicePaymentMethods(thirdInvoiceId)).Payments);
             await host.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
             // Through Nym the node was asked by way of the helper alone; that the server can reach no other is for RouteTests.
             Assert.Equal(throughNym, node.Direct == 0);
@@ -295,6 +342,43 @@ public class HostTests
         {
             host.Dispose();
         }
+    }
+
+    static async Task Execute(string connectionString, params string[] commands)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        foreach (var command in commands)
+        {
+            await using var one = new NpgsqlCommand(command, connection);
+            await one.ExecuteNonQueryAsync();
+        }
+    }
+
+    /// <summary>
+    /// Stores the only payment of a transaction as the plugin does, and leaves it at that: BTCPay Server does not look at the
+    /// invoice until it is told to.
+    /// </summary>
+    static async Task Store(IHost host, string invoiceId, string transaction, Payment payment, decimal amount)
+    {
+        var invoice = await host.Services.GetRequiredService<InvoiceRepository>().GetInvoice(invoiceId);
+        var data = new PaymentData
+        {
+            Id = ZamaPaymentRecorder.PaymentId(transaction, 0),
+            InvoiceDataId = invoiceId,
+            Amount = amount,
+            Currency = ZamaSettings.Currency,
+            Created = DateTimeOffset.UtcNow,
+            Status = PaymentStatus.Settled,
+        }.Set(invoice, host.Services.GetRequiredService<PaymentMethodHandlerDictionary>()[ZamaSettings.PaymentMethodId], new ZamaPaymentData
+        {
+            TransactionHash = transaction,
+            Payer = payment.Payer,
+            Merchant = payment.Merchant,
+            InvoiceRef = payment.Reference,
+            AmountHandle = payment.Handle,
+        });
+        Assert.NotNull(await host.Services.GetRequiredService<PaymentService>().AddPayment(data));
     }
 
     static string Address(IHost host) => host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
